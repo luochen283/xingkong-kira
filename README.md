@@ -90,6 +90,8 @@ cd source/sky-app        # 直接用工作树构建
 6. **前端 `app.js` 有 4 个互不相同的版本**（109,520 / 139,146 / 151,755 / 158,069 B），云端并没有"唯一最新版"：`special/web-prototype/` 存 109 KB 早期版，`history/06-frontend-versions/` 存 139 KB（v4 定稿包，含字体）+ 158 KB（`today-today` 变体）。151,755 B 那一版（`kira-插件开发用/planetarium/` 顶层，比 zip 里的定稿包更新）存于 `history/06-frontend-versions/planetarium-latest-variant/`。四版**互不包含**，不要用体积推断先后。
 7. **Git 历史是两条独立根**：`5ec8373`（2026-11-22 `chore(m0)` 起点，经 M0→M2→…→`v0.7.2-kira`）与 `d25f545`（2026-12-05 `chore: baseline 0.8.0` 重建仓库的新根，即当前 `main`）。二者无共同祖先，合并后的 bundle 用 `refs/heads/main` + `refs/heads/legacy-m0-m2` 分别承载，切勿假设可以线性 `git log` 贯通。
 
+8. **云盘收尾（2026-12-07）**：非 APK 的签名材料、设计稿（8 张 PNG）、插件包、0.8.0 校验和已归并进 Drive 的 `kira-docs-governed-20261207/`（`00_VAULT_INDEX.md` 为该目录索引）；四棵旧目录树（`星空（已归档）`、`kira debug测试包 1017`、`workspace`、`workspace (1)`）整体进回收站，30 天内可还原。明细见 `MANIFEST.md` §7。
+
 ---
 
 ## 5. 许可证

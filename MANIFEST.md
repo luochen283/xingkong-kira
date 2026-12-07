@@ -146,7 +146,7 @@ cd ../../ && git clone source/sky-app-history.bundle /tmp/k && diff -r --exclude
 
 ## 6. 删除云盘前的安全性核对（2026-12-07）
 
-> 结论：**文档类已 100% 有备份；能不能删取决于你是否还需要 APK / 投放包 / 中间态前端变体。**
+> 结论：**文档类已 100% 有备份。** 2026-12-07 已按 §7 执行完毕：非 APK 的签名材料 / 设计稿 / 插件包 / 校验和搬进 `kira-docs-governed-20261207/`，四棵旧目录树整体进回收站。
 
 ### 6.1 可以放心删（本库已有完整备份）
 
@@ -180,3 +180,39 @@ cd ../../ && git clone source/sky-app-history.bundle /tmp/k && diff -r --exclude
 1. **要保留二进制** → 先建一个 GitHub Release（或私有对象存储），把 6.2 的 APK 与投放包按版本挂上去，再删云盘。本库刻意不存二进制，但可以在 `MANIFEST.md` 补上下载链接。
 2. **只保留文档与源码** → 直接删 6.2 全部；`docs/` + `source/` + `history/` 已覆盖全部文本资产与两条 Git 历史。
 3. **只想瘦身** → 至少先删"构建缓存"和"图片"，APK 与 `mapping-0.8.0.txt.gz` 留到确认不再需要为止（映射已入库，可删）。
+
+
+---
+
+## 7. 云盘收尾（2026-12-07 已执行）
+
+### 7.1 `kira-docs-governed-20261207/` 现在是唯一留存点
+
+Drive folder id `12g7BM5rTOC0dM0tmav2aHiY0Kcym-5w7`（My Drive 根目录下），结构：
+
+| 子项 | 内容 | 说明 |
+|---|---|---|
+| `00_VAULT_INDEX.md` | 留存清单（2026-12-07） | 说明这里有什么、代码在哪、被删了什么、如何恢复 |
+| `audit/`、`sky-app/`、`kira-docs-governed-20261207.zip` | 治理快照原件 | 与仓库 `docs/` 同源（27 个受管文档，lint 0 errors） |
+| `signing/` | `debug.keystore`(`1bTfTxd8…`, 2618 B)、`init-offline-keystore.sh` | 复现历史 debug 包签名所需 |
+| `design/` | `01-stub-expand.png`(1,615,499) `02-main-ticket.png`(2,023,738) `03-learn-card.png`(1,272,863) `04-review-card.png`(889,371) `05-deck-groups.png`(1,629,207) `06-settings.png`(1,478,876) `preview-today-panel.png`(38,418) `preview-today-panel-tall.png`(41,891) | 共 8 张 / 8.9 MB，来自原 `vocab-design/`；云端只有 PNG，无源工程文件 |
+| `packages/` | `vocab-0.8.0-release.skypkg`(730,175)、`vocabdev-0.8.0.skypkg`(724,280)、`plugin-vocab-0.8.0.zip`(1,852,458) | 词卡插件 0.8.0 交付产物 |
+| `checksums/` | `release-0.8.0-SHA256SUMS.txt`(182 B)、`SHA256SUMS`(51,443 B) | 0.8.0 发布件校验和 |
+
+### 7.2 已进回收站的旧树（30 天内可还原）
+
+| 目录 | folder id |
+|---|---|
+| `星空（已归档）` | `12IVebtI2gxqUQ_mpzyPva4F9DwailG63` |
+| `kira debug测试包 1017` | `1giQiO-puIWtHCY_dCd9KifNt7KFuPAb6` |
+| `workspace` | `124835zdC8r7eWHEoP9AhdnA_xivNegU_` |
+| `workspace (1)` | `1oTKjgcl11lyI-twobHhZPXSCL39-KbR7` |
+
+父目录 `项目（含废弃和已归档）`（`1caCvLzpeg98CokClczTFCauRKTLGrE5h`）保留，现为空。
+连带清掉的：≈30 个 APK（~800 MB）、≈30 个投放 ZIP（~130 MB）、12 个早期源码 `tar.gz`/`project.zip`（内容已在 Git 历史）、`.gradle/`/`.kotlin/`/`app/build/**` 构建缓存、重复的 `debug.keystore` 与 `init-offline-keystore.sh`、`local.properties`。
+
+### 7.3 判断依据
+
+- APK / 投放包：按约定不入库、不留存（`apk就算了`）。
+- 源码 tar.gz：`source/sky-app-history.bundle` 的 26 个提交已覆盖 m0 → m2 → v0.7.2-kira 全部 tag 树，tar 快照冗余。
+- 设计稿 / 签名 / 插件包：**不可从代码重建**，故留在 Drive vault。
