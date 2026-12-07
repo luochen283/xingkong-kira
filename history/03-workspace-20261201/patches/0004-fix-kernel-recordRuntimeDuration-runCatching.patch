@@ -1,0 +1,59 @@
+From 86f8b2aa6c307ae45b4d02e9d3a88f4be80009cc Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 08:33:10 +0000
+Subject: [PATCH 04/13] =?UTF-8?q?fix(kernel):=20recordRuntimeDuration=20?=
+ =?UTF-8?q?=E5=85=A8=E7=A8=8B=20runCatching=20=E5=85=9C=E5=BA=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+该函数在 finally 中被调用，其中包括迁移（F0 读写安全面）的调用点。
+若 logSink 落盘失败抛出，会替换掉迁移失败的原始异常，使上层回滚归因失真。
+加 runCatching 确保观测代码永不改变控制流。
+---
+ .../planetarium/sky/kernel/PluginManager.kt   | 29 ++++++++++++-------
+ 1 file changed, 18 insertions(+), 11 deletions(-)
+
+diff --git a/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt
+index 125d873..03cf89d 100644
+--- a/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt
++++ b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt
+@@ -889,17 +889,24 @@ class PluginManager(
+         startNs: Long,
+         budgetMs: Double,
+     ): Double {
+-        val elapsedMs = (nanoClock() - startNs).coerceAtLeast(0L) / 1_000_000.0
+-        if (elapsedMs > budgetMs) {
+-            record.slowRuntimeWarning = true
+-            logSink(
+-                "WARN",
+-                "Kernel.RuntimeMonitor",
+-                "Plugin '${record.entry.meta.id}' $phase took " +
+-                    "${"%.2f".format(elapsedMs)}ms (> ${budgetMs}ms budget)",
+-            )
+-        }
+-        return elapsedMs
++        // 本函数全部在 `finally` 中被调用，其中包含迁移（F0 读写安全面）的调用点。
++        // 这里绝不允许抛出任何异常：一旦抛出，会替换掉迁移失败的原始异常，
++        // 导致上层 catch 拿到错误的失败原因、回滚归因失真。故整体 runCatching 兜底。
++        return runCatching {
++            val elapsedMs = (nanoClock() - startNs).coerceAtLeast(0L) / 1_000_000.0
++            if (elapsedMs > budgetMs) {
++                record.slowRuntimeWarning = true
++                runCatching {
++                    logSink(
++                        "WARN",
++                        "Kernel.RuntimeMonitor",
++                        "Plugin '${record.entry.meta.id}' $phase took " +
++                            "${"%.2f".format(elapsedMs)}ms (> ${budgetMs}ms budget)",
++                    )
++                }
++            }
++            elapsedMs
++        }.getOrDefault(0.0)
+     }
+ 
+     // ==========================================================================
+-- 
+2.39.5
+

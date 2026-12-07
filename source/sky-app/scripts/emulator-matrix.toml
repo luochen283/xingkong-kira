@@ -1,0 +1,61 @@
+# ==============================================================================
+# PLAN.md 第 9.5 节 — 必测模拟器矩阵声明 (M0)
+#
+# 覆盖要求：
+# - API 28 (minSdk 下限)、30、33、34、35、37 (当前最新稳定版)
+# - 折叠屏 / 平板大屏模拟器（验证不锁定方向与 window size class）
+# - 不带 Google Play / GMS 的纯净 AOSP 镜像（验证零 GMS 依赖与 SAF 回退）
+# ==============================================================================
+schema_version = 1
+host_default_abi = "x86_64" # Apple Silicon 自动在 setup-avd-matrix.sh 映射为 arm64-v8a
+
+[[avds]]
+name = "sky_api28_phone"
+api = 28
+tag = "google_apis"
+device = "pixel_5"
+role = "minSdk 28 基线：验证无 ApplicationExitInfo 回退、传统存储与生物识别兼容"
+
+[[avds]]
+name = "sky_api30_phone"
+api = 30
+tag = "google_apis"
+device = "pixel_5"
+role = "API 30 分界：验证分区存储与进程退出原因 API 起点"
+
+[[avds]]
+name = "sky_api33_phone"
+api = 33
+tag = "google_apis"
+device = "pixel_6"
+role = "API 33 分界：验证 POST_NOTIFICATIONS、USE_EXACT_ALARM 与系统 Photo Picker"
+
+[[avds]]
+name = "sky_api34_phone_font200"
+api = 34
+tag = "google_apis"
+device = "pixel_7"
+font_scale = "2.0"
+role = "API 34 分界：验证部分照片授权、200% 非线性字体缩放无截断"
+
+[[avds]]
+name = "sky_api35_nogms_aosp"
+api = 35
+tag = "default"
+device = "pixel_8"
+page_size_16kb = true
+role = "API 35 纯净无 GMS 镜像：验证零 GMS 依赖、Photo Picker 回退 SAF、全面屏与 16 KB 页对齐"
+
+[[avds]]
+name = "sky_api37_latest_phone"
+api = 37
+tag = "google_apis"
+device = "pixel_8"
+role = "最新稳定版 (API 37)：验证 targetSdk 最新行为、预测性返回手势"
+
+[[avds]]
+name = "sky_api37_foldable"
+api = 37
+tag = "google_apis"
+device = "pixel_fold"
+role = "折叠屏/大屏：验证不锁方向、展开/折叠动态尺寸切换与毛玻璃票面自适应"

@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kira 0.8.0 — 抽象结构现状与重构方案</title>
+<style>
+  :root{
+    --bg:#0a0e18; --panel:#121828; --panel2:#0e1322; --line:#223049;
+    --ink:#dde6f5; --dim:#8fa3c4; --faint:#5d6f90;
+    --cyan:#5ad7f0; --amber:#f0b45a; --rose:#f2718c; --green:#6ee7a8; --violet:#a98cf5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",Inter,system-ui,sans-serif;}
+  .wrap{max-width:1160px;margin:0 auto;padding:44px 28px 90px}
+  h1{font-size:30px;margin:0 0 6px;letter-spacing:.5px}
+  h2{font-size:21px;margin:56px 0 14px;padding-bottom:9px;border-bottom:1px solid var(--line);letter-spacing:.3px}
+  h3{font-size:16.5px;margin:30px 0 10px;color:var(--cyan)}
+  h4{font-size:14.5px;margin:20px 0 8px;color:var(--dim);font-weight:600}
+  p{margin:10px 0}
+  code{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12.5px;
+    background:#1b2336;padding:1.5px 5px;border-radius:4px;color:#b9d4ef;white-space:nowrap}
+  .sub{color:var(--faint);font-size:13px;margin:0 0 26px}
+  .meta{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--cyan);
+    padding:14px 18px;border-radius:7px;font-size:13.3px;color:var(--dim);margin:20px 0}
+  .meta b{color:var(--ink)}
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13.3px}
+  th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+  th{background:#18203400;background:#172034;color:var(--cyan);font-weight:600;font-size:12.5px;
+    letter-spacing:.4px;text-transform:uppercase}
+  td.n{text-align:right;font-family:"JetBrains Mono",monospace;white-space:nowrap}
+  tr:nth-child(even) td{background:#0e1322}
+  .bad{color:var(--rose)} .good{color:var(--green)} .warn{color:var(--amber)} .nv{color:var(--violet)}
+  svg{display:block;margin:18px auto;max-width:100%;height:auto}
+  .fig{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 6px 4px;margin:22px 0}
+  .cap{text-align:center;color:var(--faint);font-size:12.3px;padding:2px 14px 12px}
+  .callout{border:1px solid var(--line);border-left:3px solid var(--amber);background:#17141f;
+    padding:13px 17px;border-radius:7px;margin:18px 0;font-size:13.8px}
+  .callout.r{border-left-color:var(--rose);background:#1d131a}
+  .callout.g{border-left-color:var(--green);background:#111d18}
+  .callout b{color:var(--ink)}
+  ul,ol{margin:10px 0;padding-left:22px} li{margin:5px 0}
+  .pill{display:inline-block;font-size:11px;padding:1.5px 8px;border-radius:20px;
+    border:1px solid var(--line);color:var(--dim);margin-right:5px;font-family:monospace}
+  .pill.p0{border-color:#6b2434;color:#ff8ea5;background:#24121a}
+  .pill.p1{border-color:#6b5324;color:#f5c87a;background:#241e12}
+  .pill.p2{border-color:#24506b;color:#8fd0f0;background:#122029}
+  pre{background:#0c1120;border:1px solid var(--line);border-radius:8px;padding:14px 16px;
+    overflow-x:auto;font-family:"JetBrains Mono",monospace;font-size:12.4px;line-height:1.65;color:#b9d4ef}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:860px){.grid2{grid-template-columns:1fr}}
+  .box{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:14px 17px}
+  .box h4{margin-top:0}
+  .lgd{display:flex;gap:18px;flex-wrap:wrap;justify-content:center;font-size:12px;color:var(--dim);padding:4px 0 12px}
+  .lgd i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+</style>
+</head>
+<body><div class="wrap">
+
+<h1>kira / planetarium-sky 0.8.0 — 抽象结构现状与重构方案</h1>
+<p class="sub">按颗粒度逐层拆解 · 附示意图 · 2026-11-30</p>
+
+<div class="meta">
+<b>关于 0.8.0 包：</b>6 MB 的 <code>kira_源码收尾与AI交接_0.8.0_最终版.zip</code> 和 4.8 MB 的
+<code>kira_0.8.0_未签名Release_历史归档.zip</code> <b>两次都传输失败</b>——这个环境对云盘文件有约 1 MB 的传输上限（651 KB / 723 KB 成功，4.8 MB / 6 MB 失败）。<br><br>
+<b>但不影响分析：</b><code>kira-main-ticket-source-update.zip</code>（723 KB，11-29）里的 <code>sky-app/</code> 就是 0.8.0 ——
+<code>versionCode = 13</code> / <code>versionName = "0.8.0"</code>，且 <code>docs/HANDOFF.md</code> 确认它是基线
+<code>62f7635</code>（0.8.0 Release 配置）之上做完桥接收尾的版本，<b>比 11-27 那个 6 MB 包更新</b>。<br><br>
+<b>本次读的量：</b><code>plugin-api</code> 16 文件全部接口签名 · <code>kernel</code> 14 文件 183 KB ·
+<code>capabilities</code> 20 文件 277 KB · <code>app</code> 12 文件 206 KB · <code>plugins</code> 7 文件 44 KB。
+云盘内容未改动。
+</div>
+
+<!-- ============================================================ -->
+<h2>一、原有抽象结构（按颗粒度划分）</h2>
+
+<p>这套代码的抽象实际上有 <b>5 个颗粒度层级</b>。前三层设计得相当清晰，问题集中在第 4 层。</p>
+
+<h3>G1 · 模块颗粒度（Gradle 模块边界）</h3>
+
+<div class="fig">
+<svg viewBox="0 0 1060 500" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs>
+    <marker id="a1" markerWidth="9" markerHeight="7" refX="8.5" refY="3.5" orient="auto">
+      <polygon points="0 0, 9 3.5, 0 7" fill="#4a5f82"/></marker>
+    <marker id="a2" markerWidth="9" markerHeight="7" refX="8.5" refY="3.5" orient="auto">
+      <polygon points="0 0, 9 3.5, 0 7" fill="#f0b45a"/></marker>
+  </defs>
+
+  <!-- app -->
+  <rect x="330" y="18" width="400" height="60" rx="8" fill="#1b1430" stroke="#a98cf5" stroke-width="1.6"/>
+  <text x="530" y="42" fill="#c9b6ff" font-size="15" text-anchor="middle" font-weight="bold">:app</text>
+  <text x="530" y="62" fill="#8fa3c4" font-size="11" text-anchor="middle">组合根 · Activity · Compose UI · WebShell 桥接 · SkyKernelBootstrap</text>
+
+  <!-- plugins -->
+  <rect x="770" y="18" width="270" height="60" rx="8" fill="#101d2b" stroke="#5ad7f0" stroke-width="1.4"/>
+  <text x="905" y="42" fill="#5ad7f0" font-size="14" text-anchor="middle" font-weight="bold">:plugins/plugin-*</text>
+  <text x="905" y="62" fill="#8fa3c4" font-size="11" text-anchor="middle">variables · connections · sample</text>
+  <text x="905" y="94" fill="#6ee7a8" font-size="10.5" text-anchor="middle">零 project 依赖 · 仅靠 mk.plugin 约定插件注入</text>
+
+  <!-- kernel -->
+  <rect x="330" y="140" width="400" height="58" rx="8" fill="#13202e" stroke="#5ad7f0" stroke-width="1.6"/>
+  <text x="530" y="163" fill="#5ad7f0" font-size="15" text-anchor="middle" font-weight="bold">:kernel</text>
+  <text x="530" y="183" fill="#8fa3c4" font-size="11" text-anchor="middle">PluginManager · ServiceLocator · PipelineBroker · Router · CrashShield</text>
+
+  <!-- kernel:compat -->
+  <rect x="20" y="140" width="280" height="58" rx="8" fill="#13202e" stroke="#4a5f82" stroke-width="1.3"/>
+  <text x="160" y="163" fill="#9fc4e0" font-size="13.5" text-anchor="middle" font-weight="bold">:kernel:compat</text>
+  <text x="160" y="183" fill="#8fa3c4" font-size="11" text-anchor="middle">唯一允许读 Build.MANUFACTURER 的地方</text>
+
+  <!-- capabilities -->
+  <rect x="20" y="252" width="1020" height="94" rx="8" fill="#141a26" stroke="#4a5f82" stroke-width="1.4"/>
+  <text x="38" y="274" fill="#9fc4e0" font-size="13.5" font-weight="bold">:capabilities/*  — 能力实现层（7 个模块）</text>
+  <g font-size="10.5" fill="#dde6f5">
+    <rect x="38" y="286" width="132" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="104" y="304" text-anchor="middle" fill="#f0b45a">security</text><text x="104" y="320" text-anchor="middle" fill="#7f93b4">30KB Envelope</text>
+    <rect x="182" y="286" width="132" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="248" y="304" text-anchor="middle" fill="#f0b45a">storage</text><text x="248" y="320" text-anchor="middle" fill="#7f93b4">45KB Backup</text>
+    <rect x="326" y="286" width="132" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="392" y="304" text-anchor="middle" fill="#f0b45a">scheduler</text><text x="392" y="320" text-anchor="middle" fill="#7f93b4">40KB</text>
+    <rect x="470" y="286" width="132" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="536" y="304" text-anchor="middle" fill="#f0b45a">media</text><text x="536" y="320" text-anchor="middle" fill="#7f93b4">69KB / 5 文件</text>
+    <rect x="614" y="286" width="132" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="680" y="304" text-anchor="middle" fill="#dde6f5">permission</text><text x="680" y="320" text-anchor="middle" fill="#7f93b4">12KB</text>
+    <rect x="758" y="286" width="132" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="824" y="304" text-anchor="middle" fill="#dde6f5">notify</text><text x="824" y="320" text-anchor="middle" fill="#7f93b4">13KB</text>
+    <rect x="902" y="286" width="124" height="46" rx="5" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="964" y="304" text-anchor="middle" fill="#5d6f90">network</text><text x="964" y="320" text-anchor="middle" fill="#5d6f90">0.5KB D-01 空壳</text>
+  </g>
+
+  <!-- plugin-api -->
+  <rect x="240" y="400" width="580" height="62" rx="8" fill="#10261c" stroke="#6ee7a8" stroke-width="1.8"/>
+  <text x="530" y="424" fill="#6ee7a8" font-size="15" text-anchor="middle" font-weight="bold">:plugin-api  — 纯契约层（零依赖）</text>
+  <text x="530" y="444" fill="#8fa3c4" font-size="11" text-anchor="middle">16 文件 / 98.7 KB / 约 90 个公开类型 · 不含任何 Android 实现</text>
+
+  <!-- default-assets -->
+  <rect x="850" y="400" width="190" height="62" rx="8" fill="#141a26" stroke="#4a5f82" stroke-width="1.2"/>
+  <text x="945" y="430" fill="#9fc4e0" font-size="12.5" text-anchor="middle">:default-assets</text>
+  <text x="945" y="448" fill="#7f93b4" font-size="10.5" text-anchor="middle">436KB SVG 资源目录</text>
+
+  <!-- edges -->
+  <g stroke="#4a5f82" stroke-width="1.3" fill="none" marker-end="url(#a1)">
+    <path d="M470,78 L470,140"/>
+    <path d="M370,78 L170,140"/>
+    <path d="M530,198 L530,252"/>
+    <path d="M160,198 L250,252"/>
+    <path d="M530,346 L530,400"/>
+    <path d="M300,346 L420,400"/>
+  </g>
+  <!-- app -> capabilities direct (the smell) -->
+  <path d="M700,78 Q980,160 1000,252" stroke="#f0b45a" stroke-width="1.6" fill="none"
+        marker-end="url(#a2)" stroke-dasharray="6 4"/>
+  <text x="900" y="150" fill="#f0b45a" font-size="10.5">app 直连 capabilities 实现</text>
+  <text x="900" y="166" fill="#f0b45a" font-size="10.5">18 处 import（见 G5）</text>
+
+  <path d="M905,78 L905,150 L860,150" stroke="#2c3b56" stroke-width="1.2" fill="none" stroke-dasharray="3 3"/>
+</svg>
+<div class="cap">图 1 · 模块依赖图（实线=project 依赖，橙虚线=跨层直连）。<code>:plugin-api</code> 零依赖、<code>:plugins/*</code> 零 project 依赖，是整套设计最干净的两处。</div>
+</div>
+
+<div class="callout g">
+<b>这一层设计得好。</b> 依赖方向是严格单向的：<code>app → kernel → capabilities → plugin-api</code>，没有环。
+插件模块通过 <code>mk.plugin</code> 约定插件 + <code>GeneratePluginIndexTask</code> 代码生成接入，
+<b>插件自己的 build.gradle.kts 里一个 <code>project(":...")</code> 都没有</b>——这是真正的编译期插件化，不是假的。
+<code>settings.gradle.kts</code> 还做了目录自动发现 + <code>sortedBy</code> 保证顺序确定。
+</div>
+
+<h3>G2 · 契约颗粒度（<code>:plugin-api</code> 的 90 个类型）</h3>
+
+<p>契约层按「能力域」切成 16 个文件，每个文件是一个闭合的概念簇：</p>
+
+<table>
+<tr><th>契约文件</th><th class="n">字节</th><th>核心抽象</th><th>形态</th></tr>
+<tr><td><code>PluginContext.kt</code></td><td class="n">2,235</td><td><b>唯一能力入口</b>（19 个 val）</td><td>接口 + 默认实现别名</td></tr>
+<tr><td><code>Plugin.kt</code></td><td class="n">4,225</td><td>生命周期 5 方法 + <code>PluginRegistry</code></td><td>接口</td></tr>
+<tr><td><code>PluginManifest.kt</code></td><td class="n">2,800</td><td><code>PluginState</code>(7 态) · <code>Permission</code> · <code>BackgroundPolicy</code></td><td>enum + data class</td></tr>
+<tr><td><code>VariableService.kt</code></td><td class="n">9,474</td><td>15 个类型，含 4 个 <code>sealed interface</code> 结果类型</td><td class="good">代数数据类型</td></tr>
+<tr><td><code>Pipeline.kt</code></td><td class="n">4,871</td><td><code>PipeValue</code> · 端口规格 · <code>PipeDeliveryReceipt</code></td><td class="good">sealed + data</td></tr>
+<tr><td><code>AssetsAndMedia.kt</code></td><td class="n">18,922</td><td><code>AssetRef</code>/<code>SysAsset</code>/<code>BundledAsset</code> 三层 sealed</td><td class="good">sealed 层级</td></tr>
+<tr><td><code>SchedulingAndNotifications.kt</code></td><td class="n">4,334</td><td>任务 + 通知（<span class="warn">两个域塞一个文件</span>）</td><td>接口 + enum</td></tr>
+<tr><td><code>SecurityAndStorage.kt</code></td><td class="n">3,280</td><td>KV / SQL / 文件 / 剪贴板 / 分享（<span class="warn">5 个域</span>）</td><td>接口</td></tr>
+<tr><td><code>DeferredContracts.kt</code></td><td class="n">1,169</td><td>D-01/D-04/D-05 占位接口</td><td class="good">显式延后标记</td></tr>
+</table>
+
+<div class="callout g">
+<b>契约层的三个亮点，重构时必须保留：</b>
+<ol style="margin:8px 0">
+<li><b><code>PluginContext</code> 是唯一注入点。</b>注释明确写了「Strictly hides Android <code>Context</code>, <code>Activity</code>, <code>File</code>, <code>SharedPreferences</code>, <code>WebView</code>」——插件物理上拿不到绕过内核的句柄。</li>
+<li><b>延后能力用类型系统表达，不是注释。</b><code>@Deferred("D-01") val http: PluginHttp</code> + 调用抛 <code>DeferredFeatureException</code> + 构建期检查 manifest 不含 INTERNET，三重保险。</li>
+<li><b>结果类型普遍用 <code>sealed interface</code>。</b><code>VariableResult</code> / <code>PipelineConfigResult</code> / <code>RouteResult</code> / <code>VariableChainResult</code> 都是，调用方 <code>when</code> 必须穷尽。这比返回 nullable 或抛异常强得多。</li>
+</ol>
+</div>
+
+<h3>G3 · 运行时角色颗粒度</h3>
+
+<div class="fig">
+<svg viewBox="0 0 1060 430" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs><marker id="b1" markerWidth="9" markerHeight="7" refX="8.5" refY="3.5" orient="auto">
+    <polygon points="0 0, 9 3.5, 0 7" fill="#5ad7f0"/></marker>
+  <marker id="b2" markerWidth="9" markerHeight="7" refX="8.5" refY="3.5" orient="auto">
+    <polygon points="0 0, 9 3.5, 0 7" fill="#6ee7a8"/></marker></defs>
+
+  <text x="20" y="22" fill="#8fa3c4" font-size="12">宿主进程启动链</text>
+  <rect x="20" y="34" width="150" height="46" rx="6" fill="#1b1430" stroke="#a98cf5"/>
+  <text x="95" y="54" fill="#c9b6ff" font-size="12" text-anchor="middle">SkyApplication</text>
+  <text x="95" y="70" fill="#7f93b4" font-size="10" text-anchor="middle">onCreate 同步</text>
+
+  <rect x="200" y="34" width="190" height="46" rx="6" fill="#1b1430" stroke="#a98cf5"/>
+  <text x="295" y="54" fill="#c9b6ff" font-size="12" text-anchor="middle">SkyKernelBootstrap</text>
+  <text x="295" y="70" fill="#7f93b4" font-size="10" text-anchor="middle">object · 组合根</text>
+
+  <rect x="420" y="26" width="210" height="62" rx="6" fill="#241e12" stroke="#f0b45a" stroke-width="1.5"/>
+  <text x="525" y="48" fill="#f5c87a" font-size="12" text-anchor="middle" font-weight="bold">SkySecurityRuntime</text>
+  <text x="525" y="64" fill="#8fa3c4" font-size="10" text-anchor="middle">17 个 val 子系统持有</text>
+  <text x="525" y="78" fill="#f2718c" font-size="10" text-anchor="middle">+ 实现 PluginCapabilityProvider 13 方法</text>
+
+  <rect x="665" y="34" width="180" height="46" rx="6" fill="#13202e" stroke="#5ad7f0" stroke-width="1.5"/>
+  <text x="755" y="54" fill="#5ad7f0" font-size="12" text-anchor="middle" font-weight="bold">PluginManager</text>
+  <text x="755" y="70" fill="#f2718c" font-size="10" text-anchor="middle">20 参数 / 13 个是回调</text>
+
+  <rect x="875" y="34" width="165" height="46" rx="6" fill="#101d2b" stroke="#5ad7f0"/>
+  <text x="957" y="54" fill="#5ad7f0" font-size="12" text-anchor="middle">Plugin 实例</text>
+  <text x="957" y="70" fill="#7f93b4" font-size="10" text-anchor="middle">register/activate</text>
+
+  <g stroke="#5ad7f0" stroke-width="1.3" fill="none" marker-end="url(#b1)">
+    <path d="M170,57 L200,57"/><path d="M390,57 L420,57"/>
+    <path d="M630,57 L665,57"/><path d="M845,57 L875,57"/>
+  </g>
+
+  <!-- capability injection -->
+  <text x="20" y="135" fill="#8fa3c4" font-size="12">能力注入（PluginCapabilityProvider 13 个工厂方法，按 manifest 隔离）</text>
+  <rect x="20" y="148" width="1020" height="78" rx="7" fill="#141a26" stroke="#2c3b56"/>
+  <g font-size="10" fill="#9fc4e0">
+    <rect x="34" y="162" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="93" y="177" text-anchor="middle">storageFor()</text>
+    <rect x="162" y="162" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="221" y="177" text-anchor="middle">kvFor()</text>
+    <rect x="290" y="162" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="349" y="177" text-anchor="middle">databaseFor()</text>
+    <rect x="418" y="162" width="130" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="483" y="177" text-anchor="middle">permissionsFor()</text>
+    <rect x="558" y="162" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="617" y="177" text-anchor="middle">assetsFor()</text>
+    <rect x="686" y="162" width="130" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="751" y="177" text-anchor="middle">mediaStoreFor()</text>
+    <rect x="826" y="162" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="885" y="177" text-anchor="middle">schedulerFor()</text>
+    <rect x="34" y="192" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="93" y="207" text-anchor="middle">notifierFor()</text>
+    <rect x="162" y="192" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="221" y="207" text-anchor="middle">clipboardFor()</text>
+    <rect x="290" y="192" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="349" y="207" text-anchor="middle">fileShareFor()</text>
+    <rect x="418" y="192" width="130" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="483" y="207" text-anchor="middle">rawAssetsFor()</text>
+    <rect x="558" y="192" width="118" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="617" y="207" text-anchor="middle">deviceCaps()</text>
+    <rect x="686" y="192" width="130" height="22" rx="4" fill="#241216" stroke="#6b2434"/><text x="751" y="207" text-anchor="middle" fill="#ff8ea5">wipePluginData()</text>
+  </g>
+
+  <!-- service locator / pipeline -->
+  <text x="20" y="266" fill="#8fa3c4" font-size="12">插件间通信：两条互不相通的通道</text>
+  <rect x="20" y="280" width="500" height="128" rx="7" fill="#0e1322" stroke="#2c3b56"/>
+  <text x="270" y="302" fill="#5ad7f0" font-size="12.5" text-anchor="middle" font-weight="bold">通道 A · KernelServiceLocator (34 KB)</text>
+  <text x="270" y="322" fill="#8fa3c4" font-size="10.5" text-anchor="middle">按 KClass 查找 PluginService 契约</text>
+  <g font-size="10" fill="#9fc4e0">
+    <rect x="38" y="334" width="105" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="90" y="348" text-anchor="middle">服务注册表</text>
+    <rect x="153" y="334" width="105" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="205" y="348" text-anchor="middle">VariableSession</text>
+    <rect x="268" y="334" width="105" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="320" y="348" text-anchor="middle">WriteBudget 限流</text>
+    <rect x="383" y="334" width="119" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="442" y="348" text-anchor="middle">命名空间守卫</text>
+    <rect x="38" y="360" width="160" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="118" y="374" text-anchor="middle">Effect 链 DAG 执行</text>
+    <rect x="208" y="360" width="160" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="288" y="374" text-anchor="middle">惰性唤醒 provider</text>
+    <rect x="378" y="360" width="124" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="440" y="374" text-anchor="middle">Config 代理</text>
+  </g>
+  <text x="270" y="398" fill="#f2718c" font-size="10" text-anchor="middle">7 类职责在同一个类里</text>
+
+  <rect x="540" y="280" width="500" height="128" rx="7" fill="#0e1322" stroke="#2c3b56"/>
+  <text x="790" y="302" fill="#5ad7f0" font-size="12.5" text-anchor="middle" font-weight="bold">通道 B · KernelPipelineBroker (17 KB)</text>
+  <text x="790" y="322" fill="#8fa3c4" font-size="10.5" text-anchor="middle">用户显式连线驱动的 emit / 端口分发</text>
+  <g font-size="10" fill="#9fc4e0">
+    <rect x="558" y="334" width="118" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="617" y="348" text-anchor="middle">OutputPort</text>
+    <rect x="686" y="334" width="118" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="745" y="348" text-anchor="middle">InputPort</text>
+    <rect x="814" y="334" width="208" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="918" y="348" text-anchor="middle">PipelineWire 持久化账本</text>
+    <rect x="558" y="360" width="160" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="638" y="374" text-anchor="middle">防循环 HopContext</text>
+    <rect x="728" y="360" width="294" height="20" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="875" y="374" text-anchor="middle">DeliveryReceipt 回执</text>
+  </g>
+  <text x="790" y="398" fill="#6ee7a8" font-size="10" text-anchor="middle">职责单一，设计合理</text>
+</svg>
+<div class="cap">图 2 · 运行时角色与两条插件间通信通道。通道 B 干净，通道 A 严重超载。</div>
+</div>
+
+<h3>G4 · 类颗粒度 —— <span class="bad">问题全部集中在这一层</span></h3>
+
+<table>
+<tr><th>类</th><th class="n">字节</th><th>承担的职责数</th><th>具体证据</th></tr>
+<tr><td><code>PluginManager</code></td><td class="n">50,352</td><td class="bad">7</td><td>20 构造参数（13 个回调）· 17 处散落的 <code>record.state =</code> · 24 个并发原语 · <code>Mutex</code>+<code>synchronized</code>+并发集合三种锁策略混用</td></tr>
+<tr><td><code>BackupAndMigrationManager</code></td><td class="n">45,553</td><td class="bad">4</td><td>热快照 + 冷备份(.mkbak) + 迁移回滚 + 孤儿数据清理，8 个顶层 DTO 挤在同一文件</td></tr>
+<tr><td><code>KernelTaskSchedulerManager</code></td><td class="n">40,333</td><td class="bad">4</td><td>精确闹钟 + WorkManager 可延迟任务 + 配额 + 开机自检，含 2 个 Android 组件类</td></tr>
+<tr><td><code>KernelServiceLocator</code></td><td class="n">34,776</td><td class="bad">7</td><td>见图 2 通道 A</td></tr>
+<tr><td><code>EnvelopeKeyManager</code></td><td class="n">30,752</td><td class="warn">3</td><td>信封密钥派生 + Keystore 健康态机 + 恢复模式判定</td></tr>
+<tr><td><code>SkySecurityRuntime</code></td><td class="n">—</td><td class="warn">2</td><td>17 个子系统的持有者，<b>同时</b>实现 <code>PluginCapabilityProvider</code> 的 13 个方法</td></tr>
+<tr><td><code>MainActivity</code></td><td class="n">33,349</td><td class="bad">—</td><td><code>setContent{}</code> 单个 lambda 483 行，13 个 <code>mutableStateOf</code> + 7 个 <code>collectAsState</code></td></tr>
+</table>
+
+<div class="callout r">
+<b>最关键的一处：<code>PluginManager</code> 没有状态机，只有 17 个散落的赋值。</b><br>
+<code>PluginState</code> 定义了 7 个状态（<code>REGISTERED/ACTIVE/INACTIVE/DISABLED/UNINSTALLED/QUARANTINED/DATA_LOCKED</code>），
+但<b>合法迁移关系从未在任何地方被声明</b>。它分散成 17 条 <code>record.state = X</code>（行 342/375/399/411/460/484/507/527/562/597/600/626/643/851/880…），
+每条前面挂着不同的 <code>if</code> 守卫。<br><br>
+后果：想知道「<code>DATA_LOCKED</code> 能不能直接回到 <code>ACTIVE</code>」，只能把 1111 行通读一遍。新增一个状态要改 17 个地方，而且没有任何编译期保障会提醒你漏了哪个。
+</div>
+
+<h3>G5 · 函数/文件颗粒度</h3>
+
+<p><code>app/ui/</code> 下 110 KB 的 Compose 代码里<b>一个顶层类都没有</b>——全是自由 <code>@Composable</code> 函数，靠文件名分组。
+<code>ReliabilityAndBackupComponents.kt</code> 41 KB 里只有 3 个 <code>@Composable</code>，其中 <code>ColdBackupSafCard</code> 一个就 305 行。</p>
+
+<p>另外 <code>:app</code> 有 <b>18 处</b>直接 <code>import dev.planetarium.sky.capabilities.*</code> 的具体实现类
+（<code>AtomicFileIo</code>、<code>HotSnapshotKind</code>、<code>MediaPickerContractSelector</code>、<code>KeystoreHealthState</code>、<code>LogRedactor</code>），
+绕过了 <code>PluginCapabilityProvider</code> 抽象——模块边界在编译期成立，在使用层被穿透了。</p>
+
+<!-- ============================================================ -->
+<h2>二、关键发现：你自己已经写出了正确答案</h2>
+
+<p><code>plugins/plugin-variables</code> 是整个代码库里<b>唯一一处把抽象做对的地方</b>。它完整实现了
+<code>变量框架.md</code> 里你自己推导的 Action / Store / Reducer / Effect 模型：</p>
+
+<div class="fig">
+<svg viewBox="0 0 1060 300" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs><marker id="c1" markerWidth="9" markerHeight="7" refX="8.5" refY="3.5" orient="auto">
+    <polygon points="0 0, 9 3.5, 0 7" fill="#6ee7a8"/></marker></defs>
+
+  <text x="530" y="24" fill="#6ee7a8" font-size="14" text-anchor="middle" font-weight="bold">plugin-variables · 四层分离（命令式外壳 + 纯函数内核）</text>
+
+  <rect x="60" y="48" width="200" height="56" rx="7" fill="#10261c" stroke="#6ee7a8" stroke-width="1.4"/>
+  <text x="160" y="70" fill="#6ee7a8" font-size="12" text-anchor="middle" font-weight="bold">VariablesPlugin</text>
+  <text x="160" y="86" fill="#8fa3c4" font-size="10" text-anchor="middle">1.8 KB · 只做生命周期</text>
+  <text x="160" y="98" fill="#7f93b4" font-size="9.5" text-anchor="middle">activate 里装配并注册服务</text>
+
+  <rect x="300" y="48" width="200" height="56" rx="7" fill="#10261c" stroke="#6ee7a8" stroke-width="1.4"/>
+  <text x="400" y="70" fill="#6ee7a8" font-size="12" text-anchor="middle" font-weight="bold">VariableServiceAdapter</text>
+  <text x="400" y="86" fill="#8fa3c4" font-size="10" text-anchor="middle">7.5 KB · 契约边界翻译</text>
+  <text x="400" y="98" fill="#7f93b4" font-size="9.5" text-anchor="middle">内部类型 ⇄ plugin-api 类型</text>
+
+  <rect x="540" y="48" width="220" height="56" rx="7" fill="#10261c" stroke="#6ee7a8" stroke-width="1.4"/>
+  <text x="650" y="70" fill="#6ee7a8" font-size="12" text-anchor="middle" font-weight="bold">VariableCommitCoordinator</text>
+  <text x="650" y="86" fill="#8fa3c4" font-size="10" text-anchor="middle">3.4 KB · 并发 + 事务编排</text>
+  <text x="650" y="98" fill="#7f93b4" font-size="9.5" text-anchor="middle">所有锁只存在于这一层</text>
+
+  <rect x="800" y="30" width="200" height="46" rx="7" fill="#1b1430" stroke="#a98cf5" stroke-width="1.6"/>
+  <text x="900" y="50" fill="#c9b6ff" font-size="12" text-anchor="middle" font-weight="bold">VariableStateReducer</text>
+  <text x="900" y="66" fill="#c9b6ff" font-size="9.5" text-anchor="middle">object · 纯函数 · 零 IO 零锁</text>
+
+  <rect x="800" y="86" width="200" height="46" rx="7" fill="#141a26" stroke="#4a5f82" stroke-width="1.3"/>
+  <text x="900" y="106" fill="#9fc4e0" font-size="12" text-anchor="middle">VariableSnapshotDatabase</text>
+  <text x="900" y="122" fill="#7f93b4" font-size="9.5" text-anchor="middle">4.1 KB · 持久化适配</text>
+
+  <g stroke="#6ee7a8" stroke-width="1.3" fill="none" marker-end="url(#c1)">
+    <path d="M260,76 L300,76"/><path d="M500,76 L540,76"/>
+    <path d="M760,66 L800,53"/><path d="M760,88 L800,105"/>
+  </g>
+
+  <rect x="60" y="160" width="940" height="60" rx="7" fill="#0c1120" stroke="#2c3b56"/>
+  <text x="80" y="182" fill="#5ad7f0" font-size="11.5" font-weight="bold">纯函数核心签名：</text>
+  <text x="80" y="202" fill="#b9d4ef" font-size="11.5">reduce(previous: StateSnapshot, authenticatedOwner: String, action: StateAction) → StateReduction</text>
+  <text x="700" y="202" fill="#6ee7a8" font-size="10.5">← 同输入永远同输出，可单测穷举</text>
+
+  <text x="60" y="252" fill="#8fa3c4" font-size="11.5">这套分层直接解决了《变量框架.md》里你列的 9 个风险中的 5 个：</text>
+  <g font-size="10.5" fill="#9fc4e0">
+    <rect x="60" y="262" width="160" height="24" rx="4" fill="#111d18" stroke="#2f5744"/><text x="140" y="278" text-anchor="middle">① 循环触发</text>
+    <rect x="232" y="262" width="160" height="24" rx="4" fill="#111d18" stroke="#2f5744"/><text x="312" y="278" text-anchor="middle">② 重入</text>
+    <rect x="404" y="262" width="180" height="24" rx="4" fill="#111d18" stroke="#2f5744"/><text x="494" y="278" text-anchor="middle">③ 顺序/乱序</text>
+    <rect x="596" y="262" width="180" height="24" rx="4" fill="#111d18" stroke="#2f5744"/><text x="686" y="278" text-anchor="middle">④ 菱形依赖</text>
+    <rect x="788" y="262" width="212" height="24" rx="4" fill="#111d18" stroke="#2f5744"/><text x="894" y="278" text-anchor="middle">⑤ 混合链中途失败</text>
+  </g>
+</svg>
+<div class="cap">图 3 · plugin-variables 的四层分离。这是本次重构方案的<b>模板</b>，不是我发明的新架构。</div>
+</div>
+
+<div class="callout g">
+<b>所以重构方案的核心论点只有一句：</b><br>
+<b>把 <code>plugin-variables</code> 已经验证过、已经有测试覆盖的「外壳 / 适配 / 协调 / 纯核」四层分离，
+从插件层提升为内核层的统一骨架。</b><br><br>
+这不是引入新范式——你在 <code>变量框架.md</code> 里已经把理由（循环、重入、乱序、菱形依赖、中途失败）推导完了。
+<code>PluginManager</code> 的生命周期状态机面对的是<b>同一批问题</b>（激活中被停用、迁移中崩溃、检疫与卸载竞争），
+只是它没有享受到同样的分离。
+</div>
+
+<!-- ============================================================ -->
+<h2>三、重构后的抽象结构</h2>
+
+<h3>3.1 新增一个颗粒度：G3.5「内核子系统」</h3>
+
+<p>现在的问题是 G3（运行时角色）和 G4（类）之间<b>缺一级</b>——一个"角色"直接落成一个巨类。
+补上一层「子系统」，每个子系统内部再按四层分离：</p>
+
+<div class="fig">
+<svg viewBox="0 0 1060 560" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs><marker id="d1" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#5ad7f0"/></marker>
+  <marker id="d2" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#a98cf5"/></marker></defs>
+
+  <text x="20" y="22" fill="#f2718c" font-size="13" font-weight="bold">改造前</text>
+  <rect x="20" y="32" width="300" height="186" rx="8" fill="#1d131a" stroke="#6b2434" stroke-width="1.5"/>
+  <text x="170" y="56" fill="#ff8ea5" font-size="13.5" text-anchor="middle" font-weight="bold">PluginManager</text>
+  <text x="170" y="73" fill="#f2718c" font-size="10.5" text-anchor="middle">1111 行 / 50 KB / 20 构造参数</text>
+  <g font-size="10" fill="#dde6f5">
+    <rect x="34" y="86" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="99" y="101" text-anchor="middle">生命周期</text>
+    <rect x="176" y="86" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="241" y="101" text-anchor="middle">隔离/检疫</text>
+    <rect x="34" y="114" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="99" y="129" text-anchor="middle">快照发布</text>
+    <rect x="176" y="114" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="241" y="129" text-anchor="middle">内存回收</text>
+    <rect x="34" y="142" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="99" y="157" text-anchor="middle">数据迁移</text>
+    <rect x="176" y="142" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="241" y="157" text-anchor="middle">路由/屏幕</text>
+    <rect x="34" y="170" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="99" y="185" text-anchor="middle">后台任务</text>
+    <rect x="176" y="170" width="130" height="22" rx="4" fill="#2a1620" stroke="#4e2030"/><text x="241" y="185" text-anchor="middle">Context 工厂</text>
+  </g>
+  <text x="170" y="208" fill="#f2718c" font-size="10" text-anchor="middle">锁、IO、策略、状态全部交织</text>
+
+  <text x="360" y="128" fill="#5ad7f0" font-size="26">→</text>
+
+  <text x="410" y="22" fill="#6ee7a8" font-size="13" font-weight="bold">改造后</text>
+  <rect x="410" y="32" width="630" height="38" rx="7" fill="#13202e" stroke="#5ad7f0" stroke-width="1.5"/>
+  <text x="725" y="49" fill="#5ad7f0" font-size="12.5" text-anchor="middle" font-weight="bold">PluginManager（门面，目标 ≤ 250 行）</text>
+  <text x="725" y="63" fill="#8fa3c4" font-size="10" text-anchor="middle">对外签名完全不变 · 内部全部委派 · 149 个现有测试不用改</text>
+
+  <g font-size="10.5">
+    <rect x="410" y="88" width="150" height="92" rx="6" fill="#0e1322" stroke="#2c3b56"/>
+    <text x="485" y="106" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">Lifecycle</text>
+    <text x="485" y="120" fill="#7f93b4" font-size="9" text-anchor="middle">Controller</text>
+    <rect x="420" y="128" width="130" height="18" rx="3" fill="#1b1430" stroke="#5c4a8a"/><text x="485" y="141" fill="#c9b6ff" font-size="9" text-anchor="middle">StateMachine 纯函数</text>
+    <rect x="420" y="150" width="130" height="18" rx="3" fill="#1a2336" stroke="#2c3b56"/><text x="485" y="163" fill="#9fc4e0" font-size="9" text-anchor="middle">Coordinator 持锁</text>
+
+    <rect x="572" y="88" width="150" height="92" rx="6" fill="#0e1322" stroke="#2c3b56"/>
+    <text x="647" y="106" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">Isolation</text>
+    <text x="647" y="120" fill="#7f93b4" font-size="9" text-anchor="middle">Guard</text>
+    <rect x="582" y="128" width="130" height="18" rx="3" fill="#1b1430" stroke="#5c4a8a"/><text x="647" y="141" fill="#c9b6ff" font-size="9" text-anchor="middle">QuarantinePolicy 纯</text>
+    <rect x="582" y="150" width="130" height="18" rx="3" fill="#1a2336" stroke="#2c3b56"/><text x="647" y="163" fill="#9fc4e0" font-size="9" text-anchor="middle">崩溃归因接线</text>
+
+    <rect x="734" y="88" width="150" height="92" rx="6" fill="#0e1322" stroke="#2c3b56"/>
+    <text x="809" y="106" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">Registry</text>
+    <text x="809" y="120" fill="#7f93b4" font-size="9" text-anchor="middle">Store</text>
+    <rect x="744" y="128" width="130" height="18" rx="3" fill="#1b1430" stroke="#5c4a8a"/><text x="809" y="141" fill="#c9b6ff" font-size="9" text-anchor="middle">records 唯一持有者</text>
+    <rect x="744" y="150" width="130" height="18" rx="3" fill="#1a2336" stroke="#2c3b56"/><text x="809" y="163" fill="#9fc4e0" font-size="9" text-anchor="middle">snapshots StateFlow</text>
+
+    <rect x="896" y="88" width="144" height="92" rx="6" fill="#0e1322" stroke="#2c3b56"/>
+    <text x="968" y="106" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">Memory</text>
+    <text x="968" y="120" fill="#7f93b4" font-size="9" text-anchor="middle">Governor</text>
+    <rect x="906" y="128" width="124" height="18" rx="3" fill="#1b1430" stroke="#5c4a8a"/><text x="968" y="141" fill="#c9b6ff" font-size="9" text-anchor="middle">回收策略 纯函数</text>
+    <rect x="906" y="150" width="124" height="18" rx="3" fill="#1a2336" stroke="#2c3b56"/><text x="968" y="163" fill="#9fc4e0" font-size="9" text-anchor="middle">idle 定时器</text>
+
+    <rect x="410" y="192" width="150" height="56" rx="6" fill="#0e1322" stroke="#2c3b56"/>
+    <text x="485" y="212" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">RouteResolver</text>
+    <text x="485" y="228" fill="#7f93b4" font-size="9" text-anchor="middle">屏幕 / ScreenContext</text>
+    <text x="485" y="241" fill="#7f93b4" font-size="9" text-anchor="middle">shellAction 分发</text>
+
+    <rect x="572" y="192" width="150" height="56" rx="6" fill="#0e1322" stroke="#2c3b56"/>
+    <text x="647" y="212" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">ContextFactory</text>
+    <text x="647" y="228" fill="#7f93b4" font-size="9" text-anchor="middle">19 个 override val</text>
+    <text x="647" y="241" fill="#7f93b4" font-size="9" text-anchor="middle">从 1021-1083 行抽出</text>
+
+    <rect x="734" y="192" width="306" height="56" rx="6" fill="#241e12" stroke="#6b5324"/>
+    <text x="887" y="212" fill="#f5c87a" font-size="11" text-anchor="middle" font-weight="bold">KernelHooks（取代 13 个构造回调）</text>
+    <text x="887" y="229" fill="#8fa3c4" font-size="9.5" text-anchor="middle">一个 interface，宿主实现一次</text>
+    <text x="887" y="242" fill="#8fa3c4" font-size="9.5" text-anchor="middle">构造参数 20 → 7</text>
+  </g>
+
+  <!-- 纯核说明 -->
+  <rect x="410" y="266" width="630" height="46" rx="6" fill="#1b1430" stroke="#a98cf5" stroke-width="1.3"/>
+  <text x="725" y="286" fill="#c9b6ff" font-size="11.5" text-anchor="middle" font-weight="bold">紫色块 = 纯函数层：零 IO、零锁、零 Android 依赖、可穷举单测</text>
+  <text x="725" y="302" fill="#8fa3c4" font-size="10" text-anchor="middle">灰色块 = 命令式外壳：所有 Mutex / 协程 / 持久化只允许出现在这里</text>
+
+  <!-- state machine detail -->
+  <text x="20" y="352" fill="#5ad7f0" font-size="13" font-weight="bold">核心变化：17 处散落赋值 → 1 张声明式迁移表</text>
+  <rect x="20" y="364" width="480" height="180" rx="7" fill="#1d131a" stroke="#6b2434"/>
+  <text x="40" y="386" fill="#ff8ea5" font-size="11" font-weight="bold">现在（PluginManager.kt 内 17 处）</text>
+  <g font-size="10" fill="#c3a3ad" font-family="JetBrains Mono,monospace">
+    <text x="40" y="408">:342   record.state = QUARANTINED</text>
+    <text x="40" y="424">:375   record.state = DATA_LOCKED</text>
+    <text x="40" y="440">:399   record.state = ACTIVE</text>
+    <text x="40" y="456">:484   record.state = INACTIVE</text>
+    <text x="40" y="472">:507   record.state = when (priorState) { … }</text>
+    <text x="40" y="488">:562   record.state = UNINSTALLED</text>
+    <text x="40" y="504">:626   record.state = QUARANTINED</text>
+    <text x="40" y="520">…  每处前面挂着不同的 if 守卫</text>
+  </g>
+  <text x="260" y="538" fill="#f2718c" font-size="10" text-anchor="middle">合法迁移关系从未被声明</text>
+
+  <text x="520" y="452" fill="#6ee7a8" font-size="22">→</text>
+
+  <rect x="560" y="364" width="480" height="180" rx="7" fill="#10261c" stroke="#2f5744"/>
+  <text x="580" y="386" fill="#6ee7a8" font-size="11" font-weight="bold">改为（PluginStateMachine.kt，单一事实源）</text>
+  <g font-size="10" fill="#a9d8bf" font-family="JetBrains Mono,monospace">
+    <text x="580" y="408">object PluginStateMachine {</text>
+    <text x="580" y="424">  fun next(from: PluginState,</text>
+    <text x="580" y="440">           event: LifecycleEvent)</text>
+    <text x="580" y="456">        : Transition</text>
+    <text x="580" y="472">  // Transition = Allow(to) | Reject(reason)</text>
+    <text x="580" y="492">  val TABLE: Map&lt;State, Set&lt;Event&gt;&gt; = …</text>
+    <text x="580" y="508">}</text>
+  </g>
+  <text x="800" y="534" fill="#6ee7a8" font-size="10" text-anchor="middle">7 状态 × 事件矩阵可被测试穷举</text>
+</svg>
+<div class="cap">图 4 · PluginManager 的拆分。门面签名不变，所以现有 149 个测试是拆分过程的安全网而不是负担。</div>
+</div>
+
+<h3>3.2 四层分离模板（适用于所有巨类）</h3>
+
+<div class="fig">
+<svg viewBox="0 0 1060 250" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <rect x="30" y="30" width="1000" height="42" rx="6" fill="#13202e" stroke="#5ad7f0" stroke-width="1.4"/>
+  <text x="52" y="50" fill="#5ad7f0" font-size="12.5" font-weight="bold">① Facade / Shell</text>
+  <text x="240" y="50" fill="#dde6f5" font-size="11">对外签名、生命周期挂载、依赖装配</text>
+  <text x="780" y="50" fill="#7f93b4" font-size="10.5">允许：持有引用</text>
+  <text x="780" y="64" fill="#7f93b4" font-size="10.5">禁止：业务判断</text>
+
+  <rect x="30" y="82" width="1000" height="42" rx="6" fill="#141a26" stroke="#4a5f82" stroke-width="1.3"/>
+  <text x="52" y="102" fill="#9fc4e0" font-size="12.5" font-weight="bold">② Adapter</text>
+  <text x="240" y="102" fill="#dde6f5" font-size="11">内部类型 ⇄ plugin-api 契约类型的翻译、入参校验、命名空间守卫</text>
+  <text x="780" y="102" fill="#7f93b4" font-size="10.5">允许：防御性拷贝</text>
+  <text x="780" y="116" fill="#7f93b4" font-size="10.5">禁止：锁、IO</text>
+
+  <rect x="30" y="134" width="1000" height="42" rx="6" fill="#1a2336" stroke="#4a5f82" stroke-width="1.3"/>
+  <text x="52" y="154" fill="#9fc4e0" font-size="12.5" font-weight="bold">③ Coordinator</text>
+  <text x="240" y="154" fill="#dde6f5" font-size="11">唯一允许出现 Mutex / 协程 / 事务 / 持久化调用的层</text>
+  <text x="780" y="154" fill="#f5c87a" font-size="10.5">并发全部收敛在此</text>
+  <text x="780" y="168" fill="#7f93b4" font-size="10.5">禁止：业务规则</text>
+
+  <rect x="30" y="186" width="1000" height="42" rx="6" fill="#1b1430" stroke="#a98cf5" stroke-width="1.6"/>
+  <text x="52" y="206" fill="#c9b6ff" font-size="12.5" font-weight="bold">④ Pure Core</text>
+  <text x="240" y="206" fill="#dde6f5" font-size="11">(当前状态, 输入) → (新状态, 副作用描述)　同输入必同输出</text>
+  <text x="780" y="206" fill="#6ee7a8" font-size="10.5">零 IO / 零锁 / 零 Android</text>
+  <text x="780" y="220" fill="#7f93b4" font-size="10.5">可穷举单测</text>
+</svg>
+<div class="cap">图 5 · 四层分离模板。注意第 ③ 层「并发收敛」——当前 <code>PluginManager</code> 里 <code>Mutex</code>、<code>synchronized</code>、<code>ConcurrentHashMap</code> 三种策略混用，正是因为没有这一层约束。</div>
+</div>
+
+<h3>3.3 按巨类逐个套用</h3>
+
+<table>
+<tr><th>原类</th><th class="n">现在</th><th>拆分后</th><th>纯函数核心</th></tr>
+<tr>
+  <td><code>PluginManager</code></td><td class="n">50 KB</td>
+  <td>Facade + LifecycleController / IsolationGuard / RegistryStore / MemoryGovernor / RouteResolver / ContextFactory</td>
+  <td class="nv"><code>PluginStateMachine</code><br><code>QuarantinePolicy</code><br><code>MemoryReclaimPolicy</code></td>
+</tr>
+<tr>
+  <td><code>KernelServiceLocator</code></td><td class="n">34 KB</td>
+  <td>ServiceRegistry / VariableSessionManager / <del>WriteBudget</del>→RateLimiter / EffectChainExecutor</td>
+  <td class="nv"><code>EffectChainPlanner</code><br>（DAG 拓扑排序 + 环检测，当前混在 <code>runVariableChain</code> 里）</td>
+</tr>
+<tr>
+  <td><code>BackupAndMigrationManager</code></td><td class="n">45 KB</td>
+  <td>HotSnapshotStore / ColdBackupCodec(.mkbak) / MigrationRunner / OrphanDataSweeper + 8 个 DTO 挪到 <code>…storage.model</code></td>
+  <td class="nv"><code>MkbakHeaderCodec</code><br><code>MigrationPlanner</code></td>
+</tr>
+<tr>
+  <td><code>KernelTaskSchedulerManager</code></td><td class="n">40 KB</td>
+  <td>ExactAlarmScheduler / DeferrableTaskScheduler / QuotaLedger / BootRestorer；Android 组件类移出到 <code>…scheduler.platform</code></td>
+  <td class="nv"><code>QuotaPolicy</code><br><code>BackoffPlanner</code></td>
+</tr>
+<tr>
+  <td><code>SkySecurityRuntime</code></td><td class="n">17 val</td>
+  <td>拆成 <code>KernelRuntimeGraph</code>（纯持有）+ <code>CapabilityProviderImpl</code>（纯实现）两个类</td>
+  <td>—</td>
+</tr>
+<tr>
+  <td><code>MainActivity</code></td><td class="n">483 行</td>
+  <td><code>ShellViewModel</code> 持状态 → <code>setContent</code> 退化为 ≤ 60 行装配</td>
+  <td class="nv"><code>ShellUiState</code> data class</td>
+</tr>
+</table>
+
+<h3>3.4 模块图的变化：只动两处</h3>
+
+<div class="callout">
+<b>我不建议大改模块划分。</b>G1 的依赖方向是对的，环也没有。只建议两处调整：<br><br>
+<b>(a) 新增 <code>:plugin-api-testing</code></b><br>
+<code>plugin-api/src/main/…/testing/PluginTestHarness.kt</code> 有 36 KB，现在在 <b>main</b> source set 里，会被打进 release APK。
+挪成独立模块，插件用 <code>testImplementation</code> 依赖。<br><br>
+<b>(b) 补 <code>:kernel-contract</code>（可选）</b><br>
+现在 <code>PluginCapabilityProvider</code> 和 <code>PluginRuntimeSnapshot</code> 定义在 <code>:kernel</code> 里，
+导致 <code>:app</code> 必须依赖整个 <code>:kernel</code> 才能拿到这两个类型。
+如果想让 <code>:app</code> 的 UI 层只依赖契约，可以把它们下沉。<b>但这是洁癖驱动的，收益有限，排在最后。</b>
+</div>
+
+<h3>3.5 Compose 层的抽象（当前完全缺失）</h3>
+
+<p><code>app/ui/</code> 110 KB 里零个类、零个 <code>@Stable</code>、零个 <code>@Immutable</code>、零个 <code>derivedStateOf</code>。
+补一层状态抽象：</p>
+
+<div class="fig">
+<svg viewBox="0 0 1060 240" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs><marker id="e1" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#5ad7f0"/></marker></defs>
+
+  <text x="20" y="20" fill="#f2718c" font-size="12.5" font-weight="bold">现在</text>
+  <rect x="20" y="30" width="400" height="180" rx="7" fill="#1d131a" stroke="#6b2434"/>
+  <text x="220" y="54" fill="#ff8ea5" font-size="12.5" text-anchor="middle" font-weight="bold">setContent { 483 行 }</text>
+  <g font-size="10" fill="#c3a3ad">
+    <text x="40" y="78">13 × mutableStateOf</text>
+    <text x="40" y="96">7 × collectAsState</text>
+    <text x="40" y="114">22 × remember</text>
+    <text x="40" y="132">4 × DisposableEffect / 3 × LaunchedEffect</text>
+    <text x="40" y="150">30 × if 分支</text>
+  </g>
+  <rect x="40" y="162" width="360" height="34" rx="5" fill="#2a1620" stroke="#4e2030"/>
+  <text x="220" y="176" fill="#ff8ea5" font-size="10.5" text-anchor="middle">任意一个状态变化 → 整块 483 行全量重组</text>
+  <text x="220" y="190" fill="#f2718c" font-size="10" text-anchor="middle">连带重算 PlanetariumWebShell 全部入参</text>
+
+  <text x="450" y="128" fill="#5ad7f0" font-size="24">→</text>
+
+  <text x="500" y="20" fill="#6ee7a8" font-size="12.5" font-weight="bold">改造后</text>
+  <rect x="500" y="30" width="250" height="62" rx="7" fill="#1b1430" stroke="#a98cf5" stroke-width="1.4"/>
+  <text x="625" y="52" fill="#c9b6ff" font-size="12" text-anchor="middle" font-weight="bold">ShellViewModel</text>
+  <text x="625" y="68" fill="#8fa3c4" font-size="10" text-anchor="middle">持有全部 13 个状态</text>
+  <text x="625" y="82" fill="#8fa3c4" font-size="10" text-anchor="middle">对外只暴露 StateFlow&lt;ShellUiState&gt;</text>
+
+  <rect x="500" y="104" width="250" height="48" rx="7" fill="#10261c" stroke="#6ee7a8" stroke-width="1.3"/>
+  <text x="625" y="124" fill="#6ee7a8" font-size="11.5" text-anchor="middle" font-weight="bold">@Immutable ShellUiState</text>
+  <text x="625" y="140" fill="#8fa3c4" font-size="10" text-anchor="middle">全字段不可变 + ImmutableList</text>
+
+  <rect x="500" y="164" width="250" height="46" rx="7" fill="#13202e" stroke="#5ad7f0" stroke-width="1.3"/>
+  <text x="625" y="184" fill="#5ad7f0" font-size="11.5" text-anchor="middle" font-weight="bold">setContent { ≤ 60 行 }</text>
+  <text x="625" y="200" fill="#8fa3c4" font-size="10" text-anchor="middle">纯装配，无状态</text>
+
+  <rect x="780" y="30" width="260" height="180" rx="7" fill="#0e1322" stroke="#2c3b56"/>
+  <text x="910" y="52" fill="#5ad7f0" font-size="11.5" text-anchor="middle" font-weight="bold">子 Composable（≤ 80 行）</text>
+  <g font-size="10" fill="#9fc4e0">
+    <rect x="796" y="64" width="228" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="910" y="79" text-anchor="middle">TicketShellPane(state.shell)</text>
+    <rect x="796" y="92" width="228" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="910" y="107" text-anchor="middle">SecurityCenterPane(state.security)</text>
+    <rect x="796" y="120" width="228" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="910" y="135" text-anchor="middle">BackupPane(state.backup)</text>
+    <rect x="796" y="148" width="228" height="22" rx="4" fill="#1a2336" stroke="#2c3b56"/><text x="910" y="163" text-anchor="middle">DiagnosticsPane(state.diag)</text>
+  </g>
+  <text x="910" y="192" fill="#6ee7a8" font-size="10" text-anchor="middle">按状态读取边界拆分</text>
+  <text x="910" y="204" fill="#6ee7a8" font-size="10" text-anchor="middle">不是按视觉区块</text>
+
+  <g stroke="#5ad7f0" stroke-width="1.2" fill="none" marker-end="url(#e1)">
+    <path d="M625,92 L625,104"/><path d="M625,152 L625,164"/><path d="M750,187 L780,150"/>
+  </g>
+</svg>
+<div class="cap">图 6 · Compose 层抽象。拆分依据是<b>状态读取边界</b>——每个子 Composable 只接收它真正读的字段，这样才有 skip 的可能。</div>
+</div>
+
+<!-- ============================================================ -->
+<h2>四、改与不改的清单</h2>
+
+<div class="grid2">
+<div class="box">
+<h4 class="good">保留不动（设计已经正确）</h4>
+<ul style="font-size:13.3px">
+<li><b>G1 模块依赖方向</b>——单向无环，<code>:plugin-api</code> 零依赖</li>
+<li><b><code>PluginContext</code> 单一注入点</b>——物理隔断 Android 句柄</li>
+<li><b><code>@Deferred</code> 三重保险</b>（类型 + 异常 + 构建检查）</li>
+<li><b><code>sealed interface</code> 结果类型</b>——强制穷尽 <code>when</code></li>
+<li><b><code>KernelPipelineBroker</code></b>——职责单一，防环 HopContext 设计正确</li>
+<li><b><code>plugin-variables</code> 四层分离</b>——它是模板</li>
+<li><b>编译期插件发现</b>（目录扫描 + <code>sortedBy</code> + 代码生成）</li>
+<li><b>Keystore 恢复模式语义</b>——主密钥丢失时拒绝建新密钥、保留密文</li>
+</ul>
+</div>
+<div class="box">
+<h4 class="bad">必须改</h4>
+<ul style="font-size:13.3px">
+<li><span class="pill p0">P0</span><b>17 处散落状态赋值</b> → 声明式迁移表</li>
+<li><span class="pill p0">P0</span><b>20 个构造参数 / 13 个回调</b> → <code>KernelHooks</code> 单接口</li>
+<li><span class="pill p0">P0</span><b>三种锁策略混用</b> → 并发收敛到 Coordinator 层</li>
+<li><span class="pill p0">P0</span><b>483 行 setContent</b> → ViewModel + ≤60 行装配</li>
+<li><span class="pill p1">P1</span><b>4 个 40 KB+ 巨类</b> → 四层分离</li>
+<li><span class="pill p1">P1</span><b><code>SkySecurityRuntime</code> 双重身份</b> → 拆持有者/实现者</li>
+<li><span class="pill p1">P1</span><b><code>PluginTestHarness</code> 在 main</b> → 独立模块</li>
+<li><span class="pill p2">P2</span><b><code>:app</code> 18 处跨层直连</b> → 走契约</li>
+<li><span class="pill p2">P2</span><b>契约文件混域</b>（<code>SecurityAndStorage</code> 塞 5 个域）</li>
+</ul>
+</div>
+</div>
+
+<div class="callout r">
+<b>拆分纪律（这是最容易翻车的地方）：</b>
+<ol style="margin:8px 0">
+<li><b>一次只搬一个职责</b>，每次跑完 149 个 <code>@Test</code> 再继续。<code>:kernel</code> 有 14 个测试文件（<code>VariableSessionDrainTest</code> 20 KB、<code>KernelOpennessPipelineAndUninstallTest</code> 18 KB、<code>M3CrashQuarantineSafeModeAndMigrationTest</code> 16 KB），这是全仓覆盖最好的模块——拆分的安全网在这里。</li>
+<li><b>门面签名一个字都不能改</b>。只要 <code>PluginManager</code> 的公开方法签名不变，测试就不用动，回归风险可控。</li>
+<li><b>先抽纯函数，再抽协调层</b>。顺序反了的话，纯函数层会被迫带上锁语义，就白拆了。</li>
+<li><b>不要同时做性能优化</b>。上一份计划里的 B4（启动三级门）和 B6（ViewModel 上提）会改调用时序，和 B7 拆分同时在飞会无法定位回归来源。</li>
+</ol>
+</div>
+
+<h2>五、我没能验证的</h2>
+<ul style="font-size:13.5px">
+<li><b>6 MB / 4.8 MB 的 0.8.0 归档包没拿到</b>。分析基于 <code>kira-main-ticket-source-update.zip</code>（723 KB，更新于 11-29），已用 <code>versionCode 13</code> / <code>versionName 0.8.0</code> 和 <code>docs/HANDOFF.md</code> 交叉确认是 0.8.0，但<b>两者字节级是否一致未验证</b>。</li>
+<li><b>没有逐行读完 1.35 MB Kotlin</b>。读全了：<code>plugin-api</code> 全部 16 文件签名、<code>PluginManager</code> 结构与全部状态赋值点、<code>KernelServiceLocator</code> 结构、启动链路、<code>plugin-variables</code> 全部 5 个 main 文件、模块依赖图、所有 <code>build.gradle.kts</code>。没读全：<code>BackupAndMigrationManager</code>(45 KB)、<code>KernelTaskSchedulerManager</code>(40 KB) 的实现细节——对它们的拆分建议基于顶层类型清单和文件名语义，<b>比对 <code>PluginManager</code> 的建议把握低</b>。</li>
+<li><b>拆分后的行数是目标值不是测算值</b>。「门面 ≤ 250 行」是设计约束，不是我算出来的。</li>
+<li><b><code>EffectChainPlanner</code> 能否真的抽成纯函数未验证</b>——<code>runVariableChain</code>（<code>KernelServiceLocator.kt:314</code>）里 DAG 遍历和 <code>suspend</code> 调用交织，可能存在我没看出来的本质耦合。</li>
+</ul>
+
+<p style="color:var(--faint);font-size:12.5px;margin-top:40px;border-top:1px solid var(--line);padding-top:16px">
+本文件仅为方案。云盘内容未做任何修改。配套文件：<code>kira_重构与性能优化计划_v1.md</code>（性能与构建侧的细枝末节）。
+</p>
+
+</div></body></html>

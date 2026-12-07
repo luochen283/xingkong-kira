@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "vendors": [
+    {
+      "vendorId": "huawei",
+      "displayName": "华为 / 鸿蒙系统",
+      "manufacturers": ["huawei"],
+      "guidePath": "系统设置 -> 应用和服务 -> 应用启动管理",
+      "guideSummary": "找到本应用后关闭「自动管理」，并在弹窗中开启「允许自启动」与「允许后台活动」。",
+      "intents": [
+        {
+          "packageName": "com.huawei.systemmanager",
+          "className": "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+        },
+        {
+          "packageName": "com.huawei.systemmanager",
+          "className": "com.huawei.systemmanager.optimize.process.ProtectActivity"
+        },
+        {
+          "packageName": "com.huawei.systemmanager",
+          "className": "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"
+        }
+      ]
+    },
+    {
+      "vendorId": "honor",
+      "displayName": "荣耀 / MagicOS",
+      "manufacturers": ["honor"],
+      "guidePath": "系统设置 -> 应用 -> 应用启动管理",
+      "guideSummary": "关闭本应用的「自动管理」，手动开启「允许自启动」与「允许后台活动」。",
+      "intents": [
+        {
+          "packageName": "com.hihonor.systemmanager",
+          "className": "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+        },
+        {
+          "packageName": "com.huawei.systemmanager",
+          "className": "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
+        }
+      ]
+    },
+    {
+      "vendorId": "xiaomi",
+      "displayName": "小米 / 澎湃 OS / MIUI",
+      "manufacturers": ["xiaomi", "redmi", "poco"],
+      "guidePath": "系统设置 -> 应用设置 -> 授权管理 -> 自启动管理（及省电策略 -> 无限制）",
+      "guideSummary": "开启本应用的「自启动」，并将应用省电策略设为「无限制」。",
+      "intents": [
+        {
+          "packageName": "com.miui.securitycenter",
+          "className": "com.miui.permcenter.autostart.AutoStartManagementActivity"
+        },
+        {
+          "packageName": "com.miui.powerkeeper",
+          "className": "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+        }
+      ]
+    },
+    {
+      "vendorId": "oppo",
+      "displayName": "OPPO / 一加 / 真我 (ColorOS)",
+      "manufacturers": ["oppo", "oneplus", "realme"],
+      "guidePath": "系统设置 -> 应用 -> 应用管理 -> 本应用 -> 耗电管理",
+      "guideSummary": "开启「允许完全后台行为」与「允许自启动」，减少息屏后定时任务被延迟。",
+      "intents": [
+        {
+          "packageName": "com.coloros.safecenter",
+          "className": "com.coloros.safecenter.permission.startup.StartupAppListActivity"
+        },
+        {
+          "packageName": "com.oplus.battery",
+          "className": "com.oplus.powermanager.fuelgaue.PowerControlActivity"
+        },
+        {
+          "packageName": "com.oppo.safe",
+          "className": "com.oppo.safe.permission.startup.StartupAppListActivity"
+        }
+      ]
+    },
+    {
+      "vendorId": "vivo",
+      "displayName": "vivo / iQOO (OriginOS)",
+      "manufacturers": ["vivo", "iqoo"],
+      "guidePath": "系统设置 -> 电池 -> 后台耗电管理（及应用权限 -> 自启动）",
+      "guideSummary": "将后台耗电管理设为「允许后台高耗电」，并允许应用自启动。",
+      "intents": [
+        {
+          "packageName": "com.iqoo.secure",
+          "className": "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
+        },
+        {
+          "packageName": "com.vivo.permissionmanager",
+          "className": "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+        },
+        {
+          "packageName": "com.iqoo.secure",
+          "className": "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
+        }
+      ]
+    },
+    {
+      "vendorId": "samsung",
+      "displayName": "三星 (One UI)",
+      "manufacturers": ["samsung"],
+      "guidePath": "系统设置 -> 设备维护 -> 电池 -> 后台使用限制",
+      "guideSummary": "将本应用加入「从不休眠的应用」，避免系统自动休眠清理后台定时任务。",
+      "intents": [
+        {
+          "packageName": "com.samsung.android.lool",
+          "className": "com.samsung.android.sm.battery.ui.BatteryActivity"
+        },
+        {
+          "packageName": "com.samsung.android.sm",
+          "className": "com.samsung.android.sm.battery.ui.BatteryActivity"
+        }
+      ]
+    },
+    {
+      "vendorId": "default",
+      "displayName": "通用 Android 系统",
+      "manufacturers": ["*"],
+      "guidePath": "系统设置 -> 应用 -> 本应用 -> 应用电池使用情况",
+      "guideSummary": "将电池后台使用限制设为「无限制」，保证后台任务与定时提醒正常执行。",
+      "intents": [
+        {
+          "action": "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS"
+        },
+        {
+          "action": "android.settings.APPLICATION_DETAILS_SETTINGS",
+          "usePackageUri": true
+        }
+      ]
+    }
+  ]
+}

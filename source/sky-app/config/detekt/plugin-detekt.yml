@@ -1,0 +1,59 @@
+# PLAN.md Section 10 — Plugin Static Analysis Ruleset (Canonical Detekt Configuration)
+# Enforced alongside CheckPluginForbiddenApisTask (AST + JVM .class Constant-Pool verification)
+build:
+  maxIssues: 0
+
+style:
+  active: true
+  ForbiddenImport:
+    active: true
+    imports:
+      - value: "java.net.*"
+        reason: "D-01 / Sec 7.5: Plugins are strictly forbidden from direct network access; route via NetworkClient."
+      - value: "okhttp3.*"
+        reason: "D-01 / Sec 7.5: Plugins are strictly forbidden from direct OkHttp usage."
+      - value: "javax.net.*"
+        reason: "D-01 / Sec 7.5: Plugins are strictly forbidden from direct socket/TLS usage."
+      - value: "java.io.File"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "java.io.FileInputStream"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "java.io.FileOutputStream"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "java.io.FileReader"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "java.io.FileWriter"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "java.io.RandomAccessFile"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "java.nio.file.*"
+        reason: "Sec 5.2 / Sec 6.2: Plugins must access isolated storage exclusively via StorageService."
+      - value: "android.content.SharedPreferences"
+        reason: "Sec 6.2: Use DataStore via StorageService instead of SharedPreferences."
+      - value: "android.webkit.*"
+        reason: "Sec 7.6: Plugins must not instantiate WebView directly; use MediaViewer."
+      - value: "coil.*"
+        reason: "Sec 7.1: Plugins must use MediaViewer / ImageLoader capability instead of Coil directly."
+      - value: "coil3.*"
+        reason: "Sec 7.1: Plugins must use MediaViewer / ImageLoader capability instead of Coil directly."
+      - value: "android.graphics.BitmapFactory"
+        reason: "Sec 7.1: Plugins must not decode Bitmaps directly; use MediaViewer / ImageLoader."
+      - value: "android.app.Service"
+        reason: "Sec 8: Plugins cannot declare or start Android Services; use TaskScheduler."
+      - value: "android.app.AlarmManager"
+        reason: "Sec 8: Plugins cannot call AlarmManager directly; use TaskScheduler."
+      - value: "java.lang.Thread"
+        reason: "Sec 4.1: Plugins must run coroutines on PluginContext.pluginScope so deactivate() cancels cleanly."
+      - value: "java.util.Timer"
+        reason: "Sec 4.1: Plugins must run coroutines on PluginContext.pluginScope instead of java.util.Timer."
+  ForbiddenMethodCall:
+    active: true
+    methods:
+      - value: "android.os.Build.MANUFACTURER"
+        reason: "Sec 9.1: Vendor sniffing is forbidden outside :kernel:compat."
+      - value: "android.os.Build.BRAND"
+        reason: "Sec 9.1: Vendor sniffing is forbidden outside :kernel:compat."
+      - value: "java.lang.Thread.<init>"
+        reason: "Sec 4.1: Raw threads evade PluginContext.pluginScope cancellation."
+      - value: "java.util.Timer.<init>"
+        reason: "Sec 4.1: Raw timers evade PluginContext.pluginScope cancellation."

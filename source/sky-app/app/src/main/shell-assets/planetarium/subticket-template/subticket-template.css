@@ -1,0 +1,401 @@
+/* =========================================================================
+   独立通用模板包：Planetarium Sub-Ticket Template (副票展开通用联票模板)
+   - 用途：供侧边栏（副票目录）中任意需要二次展开或跳转的模块复用（非设置页专属）
+   - 画风：与左侧副票 (Stub) 严格统一 —— 石墨夜蓝特种暗卡纸 + 月影冷银白 + 冰川薄荷青微点缀
+   - 质感：100% 不透明深暗纸质基底（中间压痕齿孔采用盲压暗槽，绝不透光漏出底层星图；无毛玻璃；无叠压感）
+   - 字体：内嵌原创定制几何天文无衬线体 "Astral Ticket" + 副票同款现代无衬线中文
+   - 交互：纯横向滑动（向左滑动退出回主星图，向右滑动无缝切换回副票目录，无右上角退出按钮）
+========================================================================= */
+@font-face {
+  font-family: "Astral Ticket";
+  src: url("../fonts/AstralTicket.woff") format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+.subticket-template-root {
+  /* 与副票严格同源的深暗石墨夜蓝色调（比副票略沉半度以强化整页深暗纸感） */
+  --st-backing-abyss: hsl(226, 40%, 2.2%);
+  --st-sub-top: hsl(220, 27%, 6.0%);
+  --st-sub-bot: hsl(222, 29%, 4.6%);
+  --st-main-top: hsl(222, 29%, 4.5%);
+  --st-main-bot: hsl(224, 33%, 3.3%);
+
+  --st-text-primary: hsl(214, 32%, 89%);
+  --st-text-secondary: hsla(215, 26%, 72%, 0.74);
+  --st-text-muted: hsla(218, 20%, 54%, 0.50);
+  --st-ice-cyan: hsl(192, 88%, 88%);
+  --st-ice-glow: hsla(192, 84%, 72%, 0.42);
+  --st-line-subtle: hsla(216, 30%, 42%, 0.24);
+  --st-line-faint: hsla(216, 26%, 36%, 0.16);
+
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  border-radius: 20px;
+  overflow: hidden;
+  /* 100% 纯实心不透明深暗纸基，彻底杜绝任何半透明或齿孔漏光 */
+  background-color: var(--st-backing-abyss);
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  color: var(--st-text-primary);
+
+  transform: translate3d(105%, 0, 0);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: pan-y;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  transition:
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.26s ease;
+}
+
+.subticket-template-root.open {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.subticket-template-root.dragging {
+  transition: none;
+}
+
+/* 物理特种暗卡纸静态缓存噪点肌理（复用全局预烘焙静态 PNG DataURI，消除实时 feTurbulence 与 mix-blend-mode 回读开销） */
+.subticket-template-root::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  background-image: var(--cached-grain-url, none);
+  background-size: 128px 128px;
+  background-repeat: repeat;
+  opacity: 0.92;
+}
+
+.subticket-template-root::after {
+  display: none;
+}
+
+/* 动态几何描边与不透光盲压齿孔层 */
+.subticket-geometry-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 8;
+  display: block;
+}
+
+/* ==================== 上半部分：联票副券 (Sub-Voucher) ==================== */
+.subticket-upper-stub {
+  position: relative;
+  z-index: 4;
+  height: 24.5%;
+  min-height: 154px;
+  flex-shrink: 0;
+  padding: 20px 16px 12px 16px;
+  background:
+    radial-gradient(circle at 16% 18%, hsla(216, 36%, 13%, 0.28) 0%, transparent 58%),
+    linear-gradient(180deg, var(--st-sub-top) 0%, var(--st-sub-bot) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.st-upper-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.st-brand-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.st-brand-title {
+  font-family: "Astral Ticket", sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.30em;
+  line-height: 1.48;
+  color: var(--st-text-primary);
+}
+
+/* 与左侧副票完全一致的十字细准星装饰 */
+.st-crosshair-deco {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin: 8px 0 6px;
+}
+
+.st-crosshair-deco::before,
+.st-crosshair-deco::after {
+  content: "";
+  position: absolute;
+  background: hsla(212, 45%, 72%, 0.38);
+}
+
+.st-crosshair-deco::before {
+  top: 7.5px;
+  left: 0;
+  width: 15px;
+  height: 1px;
+}
+
+.st-crosshair-deco::after {
+  left: 7.5px;
+  top: 0;
+  width: 1px;
+  height: 15px;
+}
+
+/* 经典副票微缩标签（含标志性 12px 短横线） */
+.st-micro-label {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.20em;
+  line-height: 1.5;
+  color: var(--st-text-secondary);
+  text-transform: uppercase;
+}
+
+.st-micro-label::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: hsla(212, 45%, 70%, 0.38);
+  margin-top: 4px;
+}
+
+.st-micro-label.right-align {
+  text-align: right;
+}
+
+.st-micro-label.right-align::after {
+  margin-left: auto;
+}
+
+/* 右上角区域：与副票/主票顶栏风格统一的天文准星 + 票号 + 可扩展预留插槽（无退出按钮） */
+.st-upper-right-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+.st-compass-mark {
+  width: 20px;
+  height: 20px;
+  color: hsla(210, 55%, 84%, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.st-compass-mark svg {
+  width: 17px;
+  height: 17px;
+}
+
+.st-serial-code {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.17em;
+  line-height: 1.48;
+  text-align: right;
+  color: var(--st-text-muted);
+}
+
+.st-corner-reserve-slot:empty {
+  display: none;
+}
+
+/* 副券底栏（紧邻横向压痕齿孔上方）：显示当前展开的侧边栏章节标题与编号 */
+.st-upper-bottom-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.st-module-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* 副票同款旋转冰青菱形锚点 */
+.st-chapter-diamond {
+  width: 6.5px;
+  height: 6.5px;
+  background: var(--st-ice-cyan);
+  border: 1px solid var(--st-ice-cyan);
+  box-shadow: 0 0 8px var(--st-ice-glow);
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+.st-module-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.st-module-code {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.18em;
+  color: var(--st-ice-cyan);
+  opacity: 0.88;
+}
+
+.st-module-cn-title {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: var(--st-text-primary);
+}
+
+.st-stub-badge {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--st-text-muted);
+  text-align: right;
+}
+
+/* ==================== 中部横向盲压齿孔折痕带（实心不透光） ==================== */
+.subticket-seam-band {
+  position: relative;
+  z-index: 4;
+  height: 14px;
+  flex-shrink: 0;
+  background: hsl(224, 34%, 3.4%);
+}
+
+/* ==================== 下半部分：联票主券 (Main Voucher) ==================== */
+.subticket-lower-main {
+  position: relative;
+  z-index: 4;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 14px 14px 14px;
+  background:
+    radial-gradient(ellipse 85% 65% at 50% 48%, var(--st-main-top) 0%, var(--st-main-bot) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* 主券四角边缘极简天球坐标与状态栏 */
+.st-main-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--st-line-faint);
+  flex-shrink: 0;
+}
+
+.st-main-subtitle {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.19em;
+  color: var(--st-text-secondary);
+}
+
+.st-main-voucher-tag {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--st-text-muted);
+}
+
+/* 主券中央通用内容挂载区（无卡片叠压、无毛玻璃；任何侧边栏扩展模块均可向此挂载自定义内容） */
+.st-main-body-slot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-main-body-slot::-webkit-scrollbar {
+  display: none;
+}
+
+/* 当模块尚未注入内部控件时，仅保留极其克制的暗纹赤道仪线环，保持深暗特种纸呼吸留白 */
+.st-main-body-slot:empty::before {
+  content: "";
+  margin: auto;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 1px dashed hsla(214, 38%, 62%, 0.08);
+  box-shadow: inset 0 0 0 18px hsla(224, 35%, 4%, 0.25);
+  pointer-events: none;
+}
+
+/* 主券底部微缩字排布（与副票/主票底部微缩标语完全呼应，并融入滑动手势提示） */
+.st-main-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.st-footer-left,
+.st-footer-right {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  line-height: 1.5;
+  color: var(--st-text-muted);
+}
+
+.st-footer-left::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: hsla(214, 40%, 66%, 0.34);
+  margin-top: 4px;
+}
+
+.st-footer-right {
+  text-align: right;
+}
+
+.st-footer-right::after {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 1.5px;
+  background: hsla(214, 40%, 66%, 0.34);
+  margin-top: 4px;
+  margin-left: auto;
+}
+
+.st-swipe-guide {
+  font-family: "Astral Ticket", monospace;
+  font-size: 6.8px;
+  letter-spacing: 0.15em;
+  color: hsla(194, 62%, 78%, 0.46);
+  white-space: nowrap;
+  padding-bottom: 4px;
+}

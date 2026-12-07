@@ -1,0 +1,79 @@
+From 1ace5c3f6163057b826c1df618d8db487d744c0f Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 08:30:21 +0000
+Subject: [PATCH 02/13] =?UTF-8?q?feat(plugin-api):=20=E4=B8=BA=20PluginScr?=
+ =?UTF-8?q?eenContext=20/=20PluginContext=20=E6=A0=87=E6=B3=A8=20@Stable?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+两者全部成员均为 val 且引用在会话内不变，满足 Compose 稳定性契约。
+标注后插件屏幕才真正具备跳过重组的能力（配合上一个 commit 的 remember）。
+注释中显式写明「引用稳定 != 数据不变」，避免插件作者误解为无需订阅。
+
+注意：本 commit 触碰 :plugin-api，按 AGENTS.md 红线 1 需要项目所有者确认。
+仅新增注解与文档，未改变任何接口成员签名，对现有插件二进制兼容。
+---
+ .../kotlin/dev/planetarium/sky/pluginapi/Plugin.kt   | 12 ++++++++++++
+ .../dev/planetarium/sky/pluginapi/PluginContext.kt   |  8 ++++++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/Plugin.kt b/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/Plugin.kt
+index 578a2a9..ac41a2b 100644
+--- a/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/Plugin.kt
++++ b/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/Plugin.kt
+@@ -1,6 +1,7 @@
+ package dev.planetarium.sky.pluginapi
+ 
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.Stable
+ import kotlin.reflect.KClass
+ 
+ /**
+@@ -38,6 +39,17 @@ data class HomeEntrySpec(
+  * Scoped render context passed to a plugin's `@Composable` screen.
+  * Exposes zero raw Android `Context` or Activity internals (PLAN.md Section 3).
+  */
++/**
++ * 稳定性契约（`@Stable`）：本接口的全部属性在同一次屏幕会话内均为构造即固定的 `val`，
++ * 内核保证同一路由 + 同一插件运行状态下复用同一实例（见 `PluginHostScreen`）。
++ * 因此 Compose 可以安全地跳过参数未变的插件屏幕重组。
++ *
++ * 实现方（仅内核 `PluginManager.buildScreenContext`）必须遵守：
++ * 1. 四个属性在实例存活期内不得变化；
++ * 2. `navigateTo` / `navigateBack` 为稳定引用，不得每次返回新 lambda；
++ * 3. 任何会改变这四个属性的事件（插件停用、检疫、卸载、重装）必须重建实例，而不是原地改写。
++ */
++@Stable
+ interface PluginScreenContext {
+     val pluginId: String
+     val routePath: String
+diff --git a/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/PluginContext.kt b/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/PluginContext.kt
+index a737319..a923597 100644
+--- a/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/PluginContext.kt
++++ b/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/PluginContext.kt
+@@ -1,5 +1,6 @@
+ package dev.planetarium.sky.pluginapi
+ 
++import androidx.compose.runtime.Stable
+ import kotlinx.coroutines.CoroutineScope
+ 
+ /**
+@@ -18,7 +19,14 @@ interface PluginLogger {
+  *
+  * Strictly hides Android `Context`, `Activity`, `File`, `SharedPreferences`, and `WebView`
+  * so plugins cannot bypass kernel lifecycle, encryption, permission, or sandbox boundaries.
++ *
++ * 稳定性契约（`@Stable`）：本接口全部成员均为 `val`，且在一次插件会话（`activate` 到
++ * `deactivate`）内指向同一组长生命周期对象，不会被原地替换。会话结束时内核重建整个
++ * `PluginContext`，不复用旧实例。注意这里保证的是**引用稳定**，
++ * 其中 `storage` / `kv` / `database` 等持有的**数据**当然会变——插件读取数据仍需自行
++ * 用 `StateFlow` / `LaunchedEffect` 等方式订阅，`@Stable` 不代表数据不变。
+  */
++@Stable
+ interface PluginContext {
+     val pluginId: String
+     val manifest: PluginManifestMeta
+-- 
+2.39.5
+

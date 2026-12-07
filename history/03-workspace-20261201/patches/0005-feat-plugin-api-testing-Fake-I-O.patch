@@ -1,0 +1,268 @@
+From daf3a38fc979e0f2dc7b8f30e71e5b2b6228ff5f Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 08:35:03 +0000
+Subject: [PATCH 05/13] =?UTF-8?q?feat(plugin-api/testing):=20Fake=20?=
+ =?UTF-8?q?=E6=94=AF=E6=8C=81=E5=8F=AF=E9=85=8D=E7=BD=AE=20I/O=20=E5=BB=B6?=
+ =?UTF-8?q?=E8=BF=9F=E6=A1=A3=E4=BD=8D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+PluginTestHarness 的 Fake 全是零延迟内存 Map，而真实路径是
+DataStore+Tink / StreamingAead+fsync / SQLCipher(+KDF)。
+后果：小模型写的插件单测 100% 通过，装进真机才卡。
+
+新增 IoLatencyProfile（INSTANT 默认 / REALISTIC 经验档），透传给
+FakeKeyValueStore / FakePluginStorage / FakePluginDatabase。
+配合 runTest 虚拟时钟，可把「单次交互触发 N 次 I/O」断言成测试失败。
+
+默认 INSTANT 与历史行为完全一致；全部 4 处既有调用点使用默认参数，零回归。
+REALISTIC 的数值是经验估值，不是实测。
+---
+ .../pluginapi/testing/PluginTestHarness.kt    | 114 ++++++++++++++++--
+ 1 file changed, 103 insertions(+), 11 deletions(-)
+
+diff --git a/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/testing/PluginTestHarness.kt b/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/testing/PluginTestHarness.kt
+index 7b98f4a..cc53aea 100644
+--- a/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/testing/PluginTestHarness.kt
++++ b/plugin-api/src/main/kotlin/dev/planetarium/sky/pluginapi/testing/PluginTestHarness.kt
+@@ -60,6 +60,7 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.cancel
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.MutableSharedFlow
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -203,10 +204,55 @@ class FakeTaskExecutionContext(
+     }
+ }
+ 
++/**
++ * 为内存 Fake 注入可配置的 I/O 延迟。
++ *
++ * 真实运行时：`kv` 走 DataStore + Tink AEAD 解密，`storage` 走 Tink StreamingAead + fsync +
++ * 原子重命名，`database` 走 SQLCipher（首次打开还要做 KDF 口令派生）。默认的零延迟 Fake
++ * 会让「每帧查一次库」这类问题在单测里完全不可见，直到装进真机才暴露。
++ *
++ * 配合 `runTest` 的虚拟时钟使用：这里的 [delay] 不消耗真实时间，但会推进虚拟时间，
++ * 因而可以用 `testScheduler.currentTime` 或 `withTimeout` 把过量 I/O 断言成测试失败。
++ *
++ * - [INSTANT]：全零，与历史行为完全一致，是默认值。
++ * - [REALISTIC]：按上述真实路径的量级给出的**经验估值**，不是实测结果，仅用于暴露数量级问题。
++ */
++data class IoLatencyProfile(
++    val kvReadMs: Long = 0,
++    val kvWriteMs: Long = 0,
++    val storageReadMs: Long = 0,
++    val storageWriteMs: Long = 0,
++    val dbOpenMs: Long = 0,
++    val dbQueryMs: Long = 0,
++    val dbTransactionMs: Long = 0,
++) {
++    companion object {
++        /** 默认：零延迟，保持既有单测行为不变。 */
++        val INSTANT: IoLatencyProfile = IoLatencyProfile()
++
++        /** 经验估值档，用于暴露「单次交互触发 N 次 I/O」这类数量级问题。 */
++        val REALISTIC: IoLatencyProfile = IoLatencyProfile(
++            kvReadMs = 2,
++            kvWriteMs = 4,
++            storageReadMs = 6,
++            storageWriteMs = 10,
++            dbOpenMs = 30,
++            dbQueryMs = 5,
++            dbTransactionMs = 8,
++        )
++    }
++}
++
++internal suspend fun simulateIo(millis: Long) {
++    if (millis > 0) delay(millis)
++}
++
+ /**
+  * In-memory [PluginKeyValueStore] for plugin unit tests.
+  */
+-class FakeKeyValueStore : PluginKeyValueStore {
++class FakeKeyValueStore(
++    private val latency: IoLatencyProfile = IoLatencyProfile.INSTANT,
++) : PluginKeyValueStore {
+     private val map = ConcurrentHashMap<String, Any>()
+     private val snapshotFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+ 
+@@ -214,33 +260,47 @@ class FakeKeyValueStore : PluginKeyValueStore {
+         snapshotFlow.value = map.entries.associate { (k, v) -> k to v.toString() }
+     }
+ 
+-    override suspend fun getString(key: String): String? = map[key] as? String
++    override suspend fun getString(key: String): String? {
++        simulateIo(latency.kvReadMs)
++        return map[key] as? String
++    }
+ 
+     override suspend fun putString(key: String, value: String) {
++        simulateIo(latency.kvWriteMs)
+         map[key] = value
+         refreshFlow()
+     }
+ 
+-    override suspend fun getLong(key: String): Long? = map[key] as? Long
++    override suspend fun getLong(key: String): Long? {
++        simulateIo(latency.kvReadMs)
++        return map[key] as? Long
++    }
+ 
+     override suspend fun putLong(key: String, value: Long) {
++        simulateIo(latency.kvWriteMs)
+         map[key] = value
+         refreshFlow()
+     }
+ 
+-    override suspend fun getBoolean(key: String): Boolean? = map[key] as? Boolean
++    override suspend fun getBoolean(key: String): Boolean? {
++        simulateIo(latency.kvReadMs)
++        return map[key] as? Boolean
++    }
+ 
+     override suspend fun putBoolean(key: String, value: Boolean) {
++        simulateIo(latency.kvWriteMs)
+         map[key] = value
+         refreshFlow()
+     }
+ 
+     override suspend fun remove(key: String) {
++        simulateIo(latency.kvWriteMs)
+         map.remove(key)
+         refreshFlow()
+     }
+ 
+     override suspend fun clear() {
++        simulateIo(latency.kvWriteMs)
+         map.clear()
+         refreshFlow()
+     }
+@@ -251,7 +311,9 @@ class FakeKeyValueStore : PluginKeyValueStore {
+ /**
+  * In-memory [PluginStorage] with kernel-equivalent path-confinement validation (`..` / leading `/` rejected).
+  */
+-class FakePluginStorage : PluginStorage {
++class FakePluginStorage(
++    private val latency: IoLatencyProfile = IoLatencyProfile.INSTANT,
++) : PluginStorage {
+     private val files = ConcurrentHashMap<String, ByteArray>()
+     private val cacheFiles = ConcurrentHashMap<String, ByteArray>()
+ 
+@@ -269,11 +331,13 @@ class FakePluginStorage : PluginStorage {
+     private fun storeFor(inCache: Boolean) = if (inCache) cacheFiles else files
+ 
+     override suspend fun writeAtomic(relativePath: String, bytes: ByteArray, inCache: Boolean) {
++        simulateIo(latency.storageWriteMs)
+         val key = normalizeRelativePath(relativePath)
+         storeFor(inCache)[key] = bytes.copyOf()
+     }
+ 
+     override suspend fun readBytes(relativePath: String, inCache: Boolean): ByteArray? {
++        simulateIo(latency.storageReadMs)
+         val key = normalizeRelativePath(relativePath)
+         return storeFor(inCache)[key]?.copyOf()
+     }
+@@ -283,6 +347,7 @@ class FakePluginStorage : PluginStorage {
+         inCache: Boolean,
+         writer: (OutputStream) -> Unit,
+     ) {
++        simulateIo(latency.storageWriteMs)
+         val key = normalizeRelativePath(relativePath)
+         val out = ByteArrayOutputStream()
+         out.use(writer)
+@@ -295,11 +360,13 @@ class FakePluginStorage : PluginStorage {
+     }
+ 
+     override suspend fun delete(relativePath: String, inCache: Boolean): Boolean {
++        simulateIo(latency.storageWriteMs)
+         val key = normalizeRelativePath(relativePath)
+         return storeFor(inCache).remove(key) != null
+     }
+ 
+     override suspend fun listFiles(prefix: String, inCache: Boolean): List<String> {
++        simulateIo(latency.storageReadMs)
+         val cleanPrefix = prefix.trim().trimStart('/').replace('\\', '/')
+         if (cleanPrefix.isNotEmpty()) {
+             require(!cleanPrefix.contains("..")) { "Path traversal forbidden in prefix '$prefix'." }
+@@ -319,8 +386,19 @@ class FakePluginStorage : PluginStorage {
+ class FakePluginDatabase(
+     var queryHandler: (sql: String, bindArgs: List<Any?>) -> List<SqlRow> = { _, _ -> emptyList() },
+     var execHandler: (sql: String, bindArgs: List<Any?>) -> Unit = { _, _ -> },
++    private val latency: IoLatencyProfile = IoLatencyProfile.INSTANT,
+ ) : PluginDatabase {
+ 
++    /** 首次访问模拟 SQLCipher 打开 + KDF 口令派生的一次性开销。 */
++    private var opened: Boolean = false
++
++    private suspend fun simulateOpenOnce() {
++        if (!opened) {
++            opened = true
++            simulateIo(latency.dbOpenMs)
++        }
++    }
++
+     data class ExecutedStatement(val sql: String, val bindArgs: List<Any?>)
+ 
+     private val mutex = Mutex()
+@@ -335,7 +413,13 @@ class FakePluginDatabase(
+     var rollbackCount: Int = 0
+         private set
+ 
+-    override suspend fun <T> inTransaction(block: PluginSqlTransaction.() -> T): T = mutex.withLock {
++    override suspend fun <T> inTransaction(block: PluginSqlTransaction.() -> T): T {
++        simulateOpenOnce()
++        simulateIo(latency.dbTransactionMs)
++        return inTransactionInternal(block)
++    }
++
++    private suspend fun <T> inTransactionInternal(block: PluginSqlTransaction.() -> T): T = mutex.withLock {
+         val staged = mutableListOf<ExecutedStatement>()
+         val tx = object : PluginSqlTransaction {
+             override fun exec(sql: String, bindArgs: List<Any?>) {
+@@ -357,8 +441,11 @@ class FakePluginDatabase(
+         }
+     }
+ 
+-    override suspend fun query(sql: String, bindArgs: List<Any?>): List<SqlRow> =
+-        mutex.withLock { queryHandler(sql, bindArgs) }
++    override suspend fun query(sql: String, bindArgs: List<Any?>): List<SqlRow> {
++        simulateOpenOnce()
++        simulateIo(latency.dbQueryMs)
++        return mutex.withLock { queryHandler(sql, bindArgs) }
++    }
+ 
+     override suspend fun integrityCheck(): String = "ok"
+ }
+@@ -872,6 +959,11 @@ class FakePluginContext(
+     initialPermissionGrants: Map<Permission, PermissionGrantState> = emptyMap(),
+     override val device: PluginDeviceCapabilities = PluginDeviceCapabilities(),
+     rawAssetsMap: Map<String, ByteArray> = emptyMap(),
++    /**
++     * I/O 延迟档位。默认 [IoLatencyProfile.INSTANT] 与历史行为完全一致。
++     * 传 [IoLatencyProfile.REALISTIC] 可在 `runTest` 虚拟时钟下暴露过量 I/O。
++     */
++    ioLatency: IoLatencyProfile = IoLatencyProfile.INSTANT,
+ ) : PluginContext {
+ 
+     override val pluginId: String get() = manifest.id
+@@ -885,9 +977,9 @@ class FakePluginContext(
+     override val pipes: FakePipeEndpoint = FakePipeEndpoint()
+     override val logger: FakePluginLogger = FakePluginLogger()
+ 
+-    override val storage: FakePluginStorage = FakePluginStorage()
+-    override val kv: FakeKeyValueStore = FakeKeyValueStore()
+-    override val database: FakePluginDatabase = FakePluginDatabase()
++    override val storage: FakePluginStorage = FakePluginStorage(ioLatency)
++    override val kv: FakeKeyValueStore = FakeKeyValueStore(ioLatency)
++    override val database: FakePluginDatabase = FakePluginDatabase(latency = ioLatency)
+     override val permissions: FakePermissionGate = FakePermissionGate(
+         declaredPermissions = manifest.permissions,
+         initialGrants = initialPermissionGrants,
+-- 
+2.39.5
+

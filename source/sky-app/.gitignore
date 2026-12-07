@@ -1,0 +1,42 @@
+# =====================================================================
+# PLAN.md D-02 Mandatory Exclusions (NEVER remove)
+# =====================================================================
+local.properties
+*.jks
+*.keystore
+*.mkbak
+
+# =====================================================================
+# Signing & Sensitive Material Guards
+# =====================================================================
+signing.properties
+*.p12
+*.pfx
+*.pem
+*.key
+*.der
+*.pk8
+
+# =====================================================================
+# Gradle & Build Outputs
+# =====================================================================
+.gradle/
+.kotlin/
+**/build/
+build-logic/.gradle/
+build-logic/build/
+releases/
+
+# =====================================================================
+# Android Studio / IntelliJ / Native / OS
+# =====================================================================
+.idea/
+*.iml
+*.ipr
+*.iws
+.externalNativeBuild/
+.cxx/
+captures/
+output.json
+.DS_Store
+Thumbs.db

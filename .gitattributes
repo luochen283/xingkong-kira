@@ -1,0 +1,10 @@
+# Git 归档辅助属性
+*.bundle binary
+*.apk    binary
+*.zip    binary
+*.skypkg binary
+*.png    binary
+
+# 补丁与差异文件保持文本可 diff
+*.patch text eol=lf
+*.diff  text eol=lf

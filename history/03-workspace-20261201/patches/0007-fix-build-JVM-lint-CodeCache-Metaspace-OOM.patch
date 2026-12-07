@@ -1,0 +1,345 @@
+From 0d6744f3baf2c2d656d6fb609adaa611411868a4 Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 09:43:27 +0000
+Subject: [PATCH 07/13] =?UTF-8?q?fix(build):=20=E5=8D=95=20JVM=20=E5=86=85?=
+ =?UTF-8?q?=E5=AD=98=E9=A2=84=E7=AE=97=EF=BC=8C=E4=BF=AE=E5=A4=8D=20lint?=
+ =?UTF-8?q?=20CodeCache=20=E8=80=97=E5=B0=BD=E4=B8=8E=20Metaspace=20OOM?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+归档日志三次 BUILD FAILED + 两次 Killed 同源：构建期并存两个 JVM。
+  Gradle daemon  832m heap + 352m meta + 64m code + ~150m ≈ 1398m
+  Kotlin daemon  320m heap + 240m meta + 64m code + ~150m ≈  774m
+  合计 ≈ 2172m > 2048m（2 GiB 容器）→ 参数怎么分配都无解。
+
+改动：
+1. kotlin.compiler.execution.strategy=in-process —— 砍掉第二个 JVM，省约 774m。
+   这是根因修复，不是调参。
+2. ReservedCodeCacheSize 64m -> 192m。lint 以 NoIsolationWorkerFactory 跑在
+   Gradle 进程内（栈帧已确认），与编译共用 CodeCache。日志里
+   'Out of space in CodeCache for adapters' + VirtualMachineError 即其耗尽证据。
+   CodeCache 属 native 内存，压它省不下 RSS 却让 lint 必崩。
+3. 保留 UseSerialGC 与 parallel=false/workers.max=1 —— 低内存下这两项是对的，
+   串行时峰值等于单个最大任务而非总和。
+4. 启用 configuration-cache（problems=warn）与关闭 vfs.watch。
+
+新增 docs/BUILD_MEMORY.md（三档位 + 原因 + 未验证项）
+新增 scripts/verify-lowmem.sh（分步验证，每阶段落带 commit 的回执；
+testDebugUnitTest 强制 --rerun-tasks，避免 up-to-date 冒充通过）
+
+不再需要 AGENTS.md 里手动 pgrep|xargs kill：in-process 下没有独立 Kotlin daemon。
+
+全部数值为按 JVM 内存模型估算，未实测。建议先只改 ReservedCodeCacheSize
+一项重跑 lintVitalRelease 验证，再启用 in-process 与配置缓存。
+---
+ build-logic/gradle.properties |  11 ++-
+ docs/BUILD_MEMORY.md          | 145 ++++++++++++++++++++++++++++++++++
+ gradle.properties             |  48 ++++++++++-
+ scripts/verify-lowmem.sh      |  64 +++++++++++++++
+ 4 files changed, 263 insertions(+), 5 deletions(-)
+ create mode 100644 docs/BUILD_MEMORY.md
+ create mode 100755 scripts/verify-lowmem.sh
+
+diff --git a/build-logic/gradle.properties b/build-logic/gradle.properties
+index 6bffc82..77fb243 100644
+--- a/build-logic/gradle.properties
++++ b/build-logic/gradle.properties
+@@ -1,4 +1,11 @@
+-org.gradle.jvmargs=-Xmx448m -XX:MaxMetaspaceSize=288m -XX:ReservedCodeCacheSize=64m -XX:+UseSerialGC -Dfile.encoding=UTF-8
+-kotlin.daemon.jvmargs=-Xmx320m -XX:MaxMetaspaceSize=240m -XX:ReservedCodeCacheSize=64m -XX:+UseSerialGC
++# build-logic 是 includeBuild，在主构建之前单独跑一遍配置与编译。
++# 它的编译量远小于主工程（24 个 Kotlin 文件 / 181 KB），给小预算即可。
++#
++# 注意：这里必须与根 gradle.properties 采用同一套 Kotlin 执行策略，
++# 否则 build-logic 会另起一个 Kotlin daemon，低内存环境下前功尽弃。
++org.gradle.jvmargs=-Xmx640m -XX:MaxMetaspaceSize=384m -XX:ReservedCodeCacheSize=128m -XX:+UseSerialGC -Dfile.encoding=UTF-8
++kotlin.compiler.execution.strategy=in-process
+ org.gradle.parallel=false
+ org.gradle.workers.max=1
++org.gradle.caching=true
++org.gradle.vfs.watch=false
+diff --git a/docs/BUILD_MEMORY.md b/docs/BUILD_MEMORY.md
+new file mode 100644
+index 0000000..31a5e7f
+--- /dev/null
++++ b/docs/BUILD_MEMORY.md
+@@ -0,0 +1,145 @@
++# 构建内存档位与分步验证
++
++本文件取代 `AGENTS.md` 第 3 节里那段内联 shell。那段脚本是在和内存上限反复博弈
++时积累出来的，含手动 `pgrep | xargs kill`，不该让每个插件作者去复制粘贴。
++
++---
++
++## 1. 为什么要分档
++
++归档日志里三次 `BUILD FAILED` 和两次 `Killed` 全部同源：**构建期同时存在两个 JVM**。
++
++| 进程 | 旧配置 | 估算常驻 |
++|---|---|---|
++| Gradle daemon | `-Xmx832m -XX:MaxMetaspaceSize=352m -XX:ReservedCodeCacheSize=64m` | ≈ 1398 m |
++| Kotlin daemon | `-Xmx320m -XX:MaxMetaspaceSize=240m -XX:ReservedCodeCacheSize=64m` | ≈ 774 m |
++| **合计** | | **≈ 2172 m** |
++
++2 GiB 容器只有 2048 m。**两个 JVM 的和本身就超了，参数怎么分配都无解**，
++所以当时只能靠「调小堆 → Metaspace 不够 → 调大 Metaspace → 堆不够」来回拉锯。
++日志里能看到七次构建七个不同的堆配置，就是这个拉锯的痕迹。
++
++**解法不是继续调参，是砍掉第二个 JVM**：`kotlin.compiler.execution.strategy=in-process`。
++
++---
++
++## 2. 三个档位
++
++### 默认档（已写入 `gradle.properties`）— 本机 4 GiB
++
++```properties
++org.gradle.jvmargs=-Xmx1600m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=192m -XX:+UseSerialGC
++kotlin.compiler.execution.strategy=in-process
++```
++单 JVM 估算常驻 ≈ 1600 + 768 + 192 + 150 ≈ **2710 m**，给系统留约 1.3 GiB。
++
++### LOWMEM 档 — 2 GiB 容器
++
++不要改 `gradle.properties`，用环境变量覆盖：
++
++```bash
++export KIRA_LOWMEM="-Xmx1024m -XX:MaxMetaspaceSize=560m -XX:ReservedCodeCacheSize=160m -XX:+UseSerialGC -Dfile.encoding=UTF-8"
++./gradlew <task> -Dorg.gradle.jvmargs="$KIRA_LOWMEM"
++```
++单 JVM 估算常驻 ≈ 1024 + 560 + 160 + 150 ≈ **1894 m**，贴着 2048 m，必须串行且分步。
++
++### CI 档
++
++和默认档相同，但加 `--no-daemon`（CI 不需要复用）。
++注意 `--no-daemon` 会让每次构建的 JIT 从零开始，CodeCache 压力更大——
++这正是 `ReservedCodeCacheSize` 不能低于 160 m 的原因。
++
++---
++
++## 3. `ReservedCodeCacheSize` 为什么不能是 64 m
++
++Android Lint 通过 `NoIsolationWorkerFactory` 跑在 **Gradle 进程内部**，
++和 Kotlin 编译共用同一块 CodeCache（已由日志栈帧确认）。
++
++64 m 耗尽后 JVM 不抛 `OutOfMemoryError`，而是停止 JIT 并降级解释执行，
++表现为位置古怪的 `Failed to notify build listener`。日志原文：
++
++```
++Message: Unexpected failure during lint analysis of AndroidManifest.xml
++Message: Out of space in CodeCache for adapters
++The crash seems to involve the detector `MissingClassDetector`.
++You can try disabling it with something like this: ...
++```
++
++**lint 自己给的「这是 lint 的 bug，试试禁用 MissingClassDetector」是误导。**
++禁用 detector 只会把崩溃推迟到下一个 detector。
++
++CodeCache 属于 native 内存，压它对 RSS 的节省远小于它造成的故障率。
++
++---
++
++## 4. 分步验证（LOWMEM 档专用）
++
++默认档可以直接 `./gradlew check deferredReport`。以下仅在 2 GiB 容器需要。
++
++```bash
++#!/usr/bin/env bash
++# scripts/verify-lowmem.sh —— 见同名脚本，此处为说明
++set -euo pipefail
++export KIRA_LOWMEM="-Xmx1024m -XX:MaxMetaspaceSize=560m -XX:ReservedCodeCacheSize=160m -XX:+UseSerialGC -Dfile.encoding=UTF-8"
++G() { ./gradlew "$@" -Dorg.gradle.jvmargs="$KIRA_LOWMEM" --no-daemon; }
++
++# 阶段 1：未完工登记审计（最轻）
++G deferredReport
++
++# 阶段 2：编译 + 插件门禁
++G compileDebugKotlin
++G checkDebugPluginForbiddenApis checkDebugPluginPerformancePatterns checkPluginManifestPermissions
++
++# 阶段 3：单元测试（强制重跑，否则回执无意义）
++G testDebugUnitTest --rerun-tasks
++
++# 阶段 4：清单安全与壳资源
++G :app:checkForceDarkDisabled :app:verifyAndStageDebugShellAssets :app:checkDebugMergedManifestSecurity
++
++# 阶段 5：lint（最重，必须单独一阶段）
++G :app:lintVitalRelease
++```
++
++**不再需要手动 `pgrep | xargs kill`**：`in-process` 策略下没有独立的 Kotlin daemon 可杀，
++`--no-daemon` 保证每阶段结束即退出。
++
++### 每阶段都要留下可验证的回执
++
++```bash
++G testDebugUnitTest --rerun-tasks 2>&1 | tee "receipts/$(date +%Y%m%d-%H%M)-unit-$(git rev-parse --short HEAD).log"
++```
++
++文件名带 commit。**一次运行只产生一个回执，禁止一份日志存两个名字。**
++
++---
++
++## 5. 这个约束对重构的影响
++
++`parallel=false` + `workers.max=1` 意味着构建峰值 = **单个最大任务**，不是所有任务之和。
++因此「把大模块/大类拆小」在这个环境里不只是可维护性问题，**直接降低峰值内存**：
++
++| 当前最大编译单元 | 字节 |
++|---|---|
++| `:app`（含 Compose 编译器） | 205,802 |
++| `PluginManager.kt` | 50,352 |
++| `BackupAndMigrationManager.kt` | 45,553 |
++| `ReliabilityAndBackupComponents.kt` | 41,250 |
++
++`MainActivity` 那个 483 行的 `setContent{}` lambda 对 Compose 编译器尤其不友好——
++单个 composable 作用域越大，编译器要跟踪的 slot table 结构越复杂。
++
++**结论：M3（Compose 拆分）和 M6（PluginManager 拆分）在 4 GiB 机器上是性能需求，不只是洁癖。**
++
++---
++
++## 6. 仍未验证
++
++本文件的全部数值是**按 JVM 内存模型估算**，不是实测：
++
++- 「JVM 自身开销 ~150 m」是经验值，实际随线程数、JNI、GC 结构浮动
++- `in-process` 策略下 Gradle 进程的 Metaspace 真实峰值未测，768 m 是预留值
++- `ReservedCodeCacheSize=192m` 是否足够没有验证过，只知道 64 m 一定不够
++
++**请先只改 `ReservedCodeCacheSize` 一项重跑 `:app:lintVitalRelease`**，确认故障消失，
++再启用 `in-process` 和配置缓存。一次只动一个变量，否则出问题无法归因。
+diff --git a/gradle.properties b/gradle.properties
+index e76f504..e533813 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -1,10 +1,52 @@
+ # Project-wide Gradle settings (Planetarium Sky — dev.planetarium.sky)
+-# 针对 2 GiB 容器/CI 环境的严格有界内存配置（与 build-logic/gradle.properties 保持完全相同的 Kotlin Daemon 参数以复用同一守护进程，避免双实例占满内存）
+-org.gradle.jvmargs=-Xmx832m -XX:MaxMetaspaceSize=352m -XX:ReservedCodeCacheSize=64m -XX:+UseSerialGC -Dfile.encoding=UTF-8
+-kotlin.daemon.jvmargs=-Xmx320m -XX:MaxMetaspaceSize=240m -XX:ReservedCodeCacheSize=64m -XX:+UseSerialGC
++#
++# ============================================================================
++# 内存策略：单 JVM 预算，而不是两个 JVM 抢同一块内存
++# ============================================================================
++# 历史问题（见归档日志 kira-release-final-build-lowmem / kira-contrast-build /
++# kira-m4-gateway / kira-m4-lint）：
++#   Gradle daemon  832m heap + 352m meta + 64m code + ~150m JVM ≈ 1398m
++#   Kotlin daemon  320m heap + 240m meta + 64m code + ~150m JVM ≈  774m
++#   合计 ≈ 2172m > 2048m（2 GiB 容器）→ 必然 OOM，参数怎么调都无解。
++#
++# 对策：`kotlin.compiler.execution.strategy=in-process` 让 Kotlin 编译器跑在
++# Gradle 进程内，峰值从「两个 JVM 之和」变成「一个 JVM」，省掉约 774m。
++#
++# 另外三条与日志一一对应的修正：
++# 1. ReservedCodeCacheSize 64m -> 192m
++#    lint 以 NoIsolationWorkerFactory 跑在 Gradle 进程内，和编译共用同一块
++#    CodeCache。日志里 `Out of space in CodeCache for adapters` +
++#    `VirtualMachineError` 就是它耗尽的直接证据。CodeCache 属 native 内存，
++#    压它几乎省不下 RSS，却让 lint 必崩，是整套配置里性价比最差的一项。
++# 2. 保留 UseSerialGC。小堆场景 SerialGC 的 native 开销最低；G1 的 region
++#    元数据在 <2g 堆上是净损失。
++# 3. 保留 parallel=false / workers.max=1。串行时峰值 = 单个最大任务，
++#    而不是所有任务之和，这是低内存环境唯一正确的选择。
++#
++# 默认档按 4 GiB 本机设定。2 GiB 容器请改用 `-Dorg.gradle.jvmargs=...`
++# 覆盖（见 docs/BUILD_MEMORY.md 的 LOWMEM 档），不要直接改本文件。
++# ============================================================================
++
++org.gradle.jvmargs=-Xmx1600m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=192m -XX:+UseSerialGC -Dfile.encoding=UTF-8
++
++# Kotlin 编译器进程内执行：不再起第二个 JVM。
++# 代价是 Gradle 进程 Metaspace 需求上升（已在上面预留 768m）。
++kotlin.compiler.execution.strategy=in-process
++
+ org.gradle.parallel=false
+ org.gradle.workers.max=1
+ org.gradle.caching=true
++
++# 配置缓存：13 个模块 + 自定义约定插件，配置阶段每次全跑的开销可观。
++# build-logic 的 12 个 Task 均为 Property/Provider 风格且 @TaskAction 内不碰
++# project，兼容性基础良好。若首次启用报错，用 --no-configuration-cache 临时绕过
++# 并把报错贴出来，不要直接删掉本行。
++org.gradle.configuration-cache=true
++org.gradle.configuration-cache.problems=warn
++
++# 文件系统监视在容器里收益很小，却常驻内存
++org.gradle.vfs.watch=false
++
+ ksp.useKSP2=true
+ 
+ kotlin.code.style=official
+diff --git a/scripts/verify-lowmem.sh b/scripts/verify-lowmem.sh
+new file mode 100755
+index 0000000..232db1c
+--- /dev/null
++++ b/scripts/verify-lowmem.sh
+@@ -0,0 +1,64 @@
++#!/usr/bin/env bash
++# 2 GiB 容器分步验证。默认档（4 GiB 本机）请直接 ./gradlew check deferredReport。
++# 说明见 docs/BUILD_MEMORY.md。
++set -euo pipefail
++
++cd "$(dirname "$0")/.."
++
++KIRA_LOWMEM="${KIRA_LOWMEM:--Xmx1024m -XX:MaxMetaspaceSize=560m -XX:ReservedCodeCacheSize=160m -XX:+UseSerialGC -Dfile.encoding=UTF-8}"
++STAMP="$(date +%Y%m%d-%H%M%S)"
++SHA="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
++OUT="build/verify-receipts/${STAMP}-${SHA}"
++mkdir -p "$OUT"
++
++echo "构建内存档位 : LOWMEM"
++echo "JVM 参数      : ${KIRA_LOWMEM}"
++echo "回执目录      : ${OUT}"
++echo
++
++FAILED=()
++
++stage() {
++  local name="$1"; shift
++  echo "────────────────────────────────────────────────────────"
++  echo "阶段：${name}"
++  echo "命令：./gradlew $*"
++  if ./gradlew "$@" -Dorg.gradle.jvmargs="${KIRA_LOWMEM}" --no-daemon \
++       > "${OUT}/${name}.log" 2>&1; then
++    echo "结果：通过  → ${OUT}/${name}.log"
++  else
++    echo "结果：失败  → ${OUT}/${name}.log"
++    echo "--- 末尾 25 行 ---"
++    tail -25 "${OUT}/${name}.log"
++    FAILED+=("${name}")
++  fi
++  echo
++}
++
++# 阶段顺序按内存占用从轻到重排列，重的放最后，便于定位崩溃边界
++stage "01-deferred-report"  deferredReport
++stage "02-compile"          compileDebugKotlin
++stage "03-plugin-guards"    checkDebugPluginForbiddenApis checkDebugPluginPerformancePatterns checkPluginManifestPermissions
++# --rerun-tasks 是必须的：否则 up-to-date 会让回执看起来通过但一个测试都没跑
++stage "04-unit-tests"       testDebugUnitTest --rerun-tasks
++stage "05-manifest-shell"   :app:checkForceDarkDisabled :app:verifyAndStageDebugShellAssets :app:checkDebugMergedManifestSecurity
++# lint 最重，单独一阶段；它跑在 Gradle 进程内，吃的是 ReservedCodeCacheSize
++stage "06-lint-vital"       :app:lintVitalRelease
++
++{
++  echo "verify-lowmem 汇总"
++  echo "时间   : ${STAMP}"
++  echo "commit : ${SHA}"
++  echo "JVM    : ${KIRA_LOWMEM}"
++  echo
++  if [ ${#FAILED[@]} -eq 0 ]; then
++    echo "全部 6 个阶段通过。"
++  else
++    echo "失败阶段 (${#FAILED[@]}): ${FAILED[*]}"
++  fi
++  echo
++  echo "注意：本脚本覆盖的是 LOWMEM 分步子集，不等同于一次完整的 ./gradlew check。"
++  echo "未覆盖：Release 构建、完整 lint、androidTest、设备验收。"
++} | tee "${OUT}/SUMMARY.txt"
++
++[ ${#FAILED[@]} -eq 0 ]
+-- 
+2.39.5
+

@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kira 0.8.0 — 重构里程碑编排</title>
+<style>
+  :root{
+    --bg:#0a0e18; --panel:#121828; --panel2:#0e1322; --line:#223049;
+    --ink:#dde6f5; --dim:#8fa3c4; --faint:#5d6f90;
+    --cyan:#5ad7f0; --amber:#f0b45a; --rose:#f2718c; --green:#6ee7a8; --violet:#a98cf5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",Inter,system-ui,sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:44px 28px 90px}
+  h1{font-size:30px;margin:0 0 6px}
+  h2{font-size:21px;margin:56px 0 14px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+  h3{font-size:16.5px;margin:30px 0 10px;color:var(--cyan)}
+  h4{font-size:14.5px;margin:20px 0 8px;color:var(--dim);font-weight:600}
+  .sub{color:var(--faint);font-size:13px;margin:0 0 26px}
+  code{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12.4px;
+    background:#1b2336;padding:1.5px 5px;border-radius:4px;color:#b9d4ef;white-space:nowrap}
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13.2px}
+  th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+  th{background:#172034;color:var(--cyan);font-weight:600;font-size:12.4px;letter-spacing:.4px;text-transform:uppercase}
+  td.n{text-align:right;font-family:"JetBrains Mono",monospace;white-space:nowrap}
+  tr:nth-child(even) td{background:#0e1322}
+  .bad{color:var(--rose)} .good{color:var(--green)} .warn{color:var(--amber)} .nv{color:var(--violet)}
+  svg{display:block;margin:16px auto;max-width:100%;height:auto}
+  .fig{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 6px 4px;margin:22px 0}
+  .cap{text-align:center;color:var(--faint);font-size:12.2px;padding:2px 14px 12px}
+  .callout{border:1px solid var(--line);border-left:3px solid var(--amber);background:#17141f;
+    padding:13px 17px;border-radius:7px;margin:18px 0;font-size:13.7px}
+  .callout.r{border-left-color:var(--rose);background:#1d131a}
+  .callout.g{border-left-color:var(--green);background:#111d18}
+  .callout.c{border-left-color:var(--cyan);background:#0e1a22}
+  ul,ol{margin:10px 0;padding-left:22px} li{margin:5px 0}
+  .ms{background:var(--panel2);border:1px solid var(--line);border-radius:10px;margin:20px 0;overflow:hidden}
+  .ms-h{display:flex;align-items:center;gap:12px;padding:12px 18px;background:#141c2e;border-bottom:1px solid var(--line)}
+  .ms-id{font-family:"JetBrains Mono",monospace;font-size:17px;font-weight:bold;color:var(--cyan);min-width:42px}
+  .ms-t{font-size:15.5px;font-weight:600;flex:1}
+  .ms-b{padding:14px 18px}
+  .tag{display:inline-block;font-size:10.5px;padding:2px 9px;border-radius:20px;font-family:monospace;
+    border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+  .tag.risk-l{border-color:#2f5744;color:#6ee7a8;background:#111d18}
+  .tag.risk-m{border-color:#6b5324;color:#f5c87a;background:#241e12}
+  .tag.risk-h{border-color:#6b2434;color:#ff8ea5;background:#24121a}
+  .tag.froz{border-color:#4a3a6b;color:#c9b6ff;background:#1b1430}
+  .kv{display:grid;grid-template-columns:86px 1fr;gap:4px 14px;font-size:13.3px;margin:8px 0}
+  .kv dt{color:var(--faint);font-size:12.4px;padding-top:2px}
+  .kv dd{margin:0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:880px){.grid2{grid-template-columns:1fr}}
+  .box{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:14px 17px}
+  .box h4{margin-top:0}
+  pre{background:#0c1120;border:1px solid var(--line);border-radius:8px;padding:13px 15px;
+    overflow-x:auto;font-family:"JetBrains Mono",monospace;font-size:12.2px;line-height:1.6;color:#b9d4ef}
+</style>
+</head>
+<body><div class="wrap">
+
+<h1>kira / planetarium-sky 0.8.0 — 重构里程碑编排</h1>
+<p class="sub">含安全冻结区定义 · 2026-11-30 · 承接《抽象结构现状与重构方案》</p>
+
+<div class="callout c">
+<b>你给的约束，我的理解：</b><br>
+<b>① 读写安全 / 内存安全 = 硬约束。</b>不动，而且要加固。这条优先级在所有重构目标之上——<b>任何里程碑与它冲突，砍里程碑</b>。<br>
+<b>② 加密 = 可谈。</b>但下面第二节会给出一个具体证据：在这套代码里，<b>加密和原子写在原语层已经物理耦合</b>，「去掉加密」不是简化，是动冻结区。所以我把它单独拎成一个独立提案，<b>不排进本次重构的任何里程碑</b>。<br>
+<b>③ 结论：</b>重构范围 = 全部代码 − 冻结区。冻结区的事只做加固，不做结构调整。
+</div>
+
+<!-- ======================================================== -->
+<h2>一、冻结区定义（先画线，再排期）</h2>
+
+<p>基于实际代码，安全面分三级。<b>这张表是后面所有里程碑的准入检查表。</b></p>
+
+<div class="fig">
+<svg viewBox="0 0 1100 470" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <text x="550" y="24" fill="#dde6f5" font-size="14.5" text-anchor="middle" font-weight="bold">安全冻结区 · 三层同心约束</text>
+
+  <!-- outer: free -->
+  <rect x="24" y="40" width="1052" height="414" rx="12" fill="#101622" stroke="#2c3b56" stroke-width="1.3"/>
+  <text x="44" y="64" fill="#6ee7a8" font-size="12.5" font-weight="bold">✅ 自由区 — 可自由重构</text>
+  <g font-size="10" fill="#9fc4e0">
+    <rect x="44" y="74" width="150" height="22" rx="4" fill="#111d18" stroke="#2f5744"/><text x="119" y="89" text-anchor="middle">Compose UI 110KB</text>
+    <rect x="204" y="74" width="150" height="22" rx="4" fill="#111d18" stroke="#2f5744"/><text x="279" y="89" text-anchor="middle">build-logic 12 Task</text>
+    <rect x="364" y="74" width="150" height="22" rx="4" fill="#111d18" stroke="#2f5744"/><text x="439" y="89" text-anchor="middle">Web Shell / app.js</text>
+    <rect x="524" y="74" width="160" height="22" rx="4" fill="#111d18" stroke="#2f5744"/><text x="604" y="89" text-anchor="middle">PipelineBroker / Router</text>
+    <rect x="694" y="74" width="170" height="22" rx="4" fill="#111d18" stroke="#2f5744"/><text x="779" y="89" text-anchor="middle">ServiceLocator 服务注册</text>
+    <rect x="874" y="74" width="182" height="22" rx="4" fill="#111d18" stroke="#2f5744"/><text x="965" y="89" text-anchor="middle">ABI / Gradle / 包体</text>
+  </g>
+
+  <!-- middle: F1 encryption -->
+  <rect x="60" y="114" width="980" height="124" rx="10" fill="#1a1426" stroke="#6b5324" stroke-width="1.5" stroke-dasharray="7 4"/>
+  <text x="80" y="138" fill="#f5c87a" font-size="12.5" font-weight="bold">🔐 F1 条件冻结 — 「加密」：本次重构期内一律不动；是否保留另案决策</text>
+  <g font-size="10" fill="#dde6f5">
+    <rect x="80" y="150" width="215" height="34" rx="5" fill="#241e12" stroke="#4e4020"/>
+    <text x="187" y="166" text-anchor="middle" fill="#f5c87a">EnvelopeKeyManager</text><text x="187" y="178" text-anchor="middle" fill="#8fa3c4">30.7KB · 信封密钥 + 恢复模式</text>
+    <rect x="305" y="150" width="215" height="34" rx="5" fill="#241e12" stroke="#4e4020"/>
+    <text x="412" y="166" text-anchor="middle" fill="#f5c87a">SqlCipherPluginDatabase</text><text x="412" y="178" text-anchor="middle" fill="#8fa3c4">11.8KB · SQLCipher 绑定</text>
+    <rect x="530" y="150" width="215" height="34" rx="5" fill="#241e12" stroke="#4e4020"/>
+    <text x="637" y="166" text-anchor="middle" fill="#f5c87a">EncryptedPluginStorage</text><text x="637" y="178" text-anchor="middle" fill="#8fa3c4">7KB · Tink StreamingAead</text>
+    <rect x="755" y="150" width="285" height="34" rx="5" fill="#241e12" stroke="#4e4020"/>
+    <text x="897" y="166" text-anchor="middle" fill="#f5c87a">EncryptedPluginKeyValueStore / MediaStore</text><text x="897" y="178" text-anchor="middle" fill="#8fa3c4">AppLock / PermissionLedger 密文账本</text>
+  </g>
+  <text x="80" y="206" fill="#f0b45a" font-size="10.5">⚠ 与 F0 物理耦合：AtomicFileIo.writeStreamAtomic 里的 nonClosingOut 包装层，存在的唯一理由就是让 Tink 的认证标签</text>
+  <text x="80" y="222" fill="#f0b45a" font-size="10.5">　 能在 fd 保持打开的状态下 flush 完再 fsync。拆加密 = 必须重写这个原语 = 动 F0。详见第二节。</text>
+
+  <!-- inner: F0 -->
+  <rect x="96" y="256" width="908" height="182" rx="10" fill="#1d131a" stroke="#f2718c" stroke-width="2"/>
+  <text x="116" y="280" fill="#ff8ea5" font-size="13" font-weight="bold">🔒 F0 绝对冻结 — 读写安全 + 内存安全（只允许加固，禁止结构调整）</text>
+
+  <text x="116" y="304" fill="#f2718c" font-size="11" font-weight="bold">读写安全</text>
+  <g font-size="9.5" fill="#dde6f5">
+    <rect x="116" y="312" width="200" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="216" y="326" text-anchor="middle">AtomicFileIo（4 函数）</text><text x="216" y="337" text-anchor="middle" fill="#c3a3ad">40+ 调用点 / 11 个文件</text>
+    <rect x="326" y="312" width="200" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="426" y="326" text-anchor="middle">inTransaction</text><text x="426" y="337" text-anchor="middle" fill="#c3a3ad">begin/success/end 三段式</text>
+    <rect x="536" y="312" width="222" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="647" y="326" text-anchor="middle">executePluginMigrationWithRollback</text><text x="647" y="337" text-anchor="middle" fill="#c3a3ad">前置快照 + 失败回滚</text>
+    <rect x="768" y="312" width="216" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="876" y="326" text-anchor="middle">BackupMgr 回滚重命名路径</text><text x="876" y="337" text-anchor="middle" fill="#c3a3ad">:292-310 / :796 pre-restore</text>
+  </g>
+
+  <text x="116" y="366" fill="#f2718c" font-size="11" font-weight="bold">内存安全</text>
+  <g font-size="9.5" fill="#dde6f5">
+    <rect x="116" y="374" width="200" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="216" y="388" text-anchor="middle">teardownActiveLocked</text><text x="216" y="399" text-anchor="middle" fill="#ff8ea5">7 步顺序 = 隐式不变量</text>
+    <rect x="326" y="374" width="200" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="426" y="388" text-anchor="middle">PluginResourceLedger</text><text x="426" y="399" text-anchor="middle" fill="#c3a3ad">Job/Stream/订阅 账本</text>
+    <rect x="536" y="374" width="222" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="647" y="388" text-anchor="middle">closeVariableSessionsAndDrain</text><text x="647" y="399" text-anchor="middle" fill="#c3a3ad">9 个 drain 测试守着</text>
+    <rect x="768" y="374" width="216" height="30" rx="4" fill="#2a1620" stroke="#4e2030"/>
+    <text x="876" y="388" text-anchor="middle">onTrimMemory 四级链路</text><text x="876" y="399" text-anchor="middle" fill="#c3a3ad">App→Bootstrap→Mgr→WebView</text>
+  </g>
+  <text x="116" y="424" fill="#ff8ea5" font-size="10.5">规则：F0 内的函数边界、语句顺序、锁范围、NonCancellable 作用域一律原样保留。要搬只能整块搬，禁止拆开。</text>
+</svg>
+<div class="cap">图 1 · 三层冻结区。F0 是硬边界，F1 在重构期等同 F0，自由区才是本次工作面。</div>
+</div>
+
+<h3>F0 为什么必须整块搬：<code>teardownActiveLocked</code> 的顺序就是不变量</h3>
+
+<p>这 7 步的顺序本身是安全保证，但它<b>只存在于一个 38 行函数的语句排列里</b>，没有任何地方声明过。
+我上一版方案里「拆成 LifecycleController / MemoryGovernor」的建议，如果照着执行会<b>正好切穿这个函数</b>：</p>
+
+<div class="fig">
+<svg viewBox="0 0 1100 300" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs><marker id="m1" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#f2718c"/></marker></defs>
+  <text x="30" y="22" fill="#dde6f5" font-size="13" font-weight="bold">withContext(NonCancellable) { … }　← 整个序列不可被取消</text>
+
+  <g font-size="10.5">
+    <rect x="30" y="38" width="200" height="46" rx="6" fill="#2a1620" stroke="#6b2434" stroke-width="1.4"/>
+    <text x="130" y="56" fill="#ff8ea5" text-anchor="middle" font-weight="bold">① closeVariableSessions</text>
+    <text x="130" y="70" fill="#dde6f5" text-anchor="middle">AndDrain(id)</text>
+    <text x="130" y="100" fill="#f0b45a" font-size="9.5" text-anchor="middle">先关准入、等在途写完</text>
+    <text x="130" y="113" fill="#f0b45a" font-size="9.5" text-anchor="middle">「never release resources</text>
+    <text x="130" y="125" fill="#f0b45a" font-size="9.5" text-anchor="middle">under in-flight writes」</text>
+
+    <rect x="258" y="38" width="150" height="46" rx="6" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="333" y="62" fill="#9fc4e0" text-anchor="middle">② deactivate()</text>
+    <text x="333" y="76" fill="#7f93b4" font-size="9" text-anchor="middle">runCatching 包住</text>
+
+    <rect x="436" y="38" width="160" height="46" rx="6" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="516" y="62" fill="#9fc4e0" text-anchor="middle">③ unregisterAllOwnedBy</text>
+
+    <rect x="624" y="38" width="170" height="46" rx="6" fill="#2a1620" stroke="#6b2434" stroke-width="1.4"/>
+    <text x="709" y="56" fill="#ff8ea5" text-anchor="middle" font-weight="bold">④ releaseAllForPlugin</text>
+    <text x="709" y="70" fill="#dde6f5" text-anchor="middle">resourceLedger</text>
+    <text x="709" y="100" fill="#f0b45a" font-size="9.5" text-anchor="middle">强关泄漏的流与订阅</text>
+
+    <rect x="822" y="38" width="150" height="46" rx="6" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="897" y="56" fill="#9fc4e0" text-anchor="middle">⑤ supervisorJob</text>
+    <text x="897" y="70" fill="#9fc4e0" text-anchor="middle">.cancel()</text>
+
+    <rect x="258" y="150" width="200" height="46" rx="6" fill="#1a2336" stroke="#2c3b56"/>
+    <text x="358" y="168" fill="#9fc4e0" text-anchor="middle">⑥ clearClosuresAndInstance</text>
+    <text x="358" y="182" fill="#7f93b4" font-size="9" text-anchor="middle">screens/handlers/instance=null</text>
+
+    <rect x="486" y="150" width="200" height="46" rx="6" fill="#1b1430" stroke="#5c4a8a"/>
+    <text x="586" y="168" fill="#c9b6ff" text-anchor="middle">⑦ leakWatcher(instance)</text>
+    <text x="586" y="182" fill="#8fa3c4" font-size="9" text-anchor="middle">leakWatcher(context)</text>
+  </g>
+
+  <g stroke="#f2718c" stroke-width="1.4" fill="none" marker-end="url(#m1)">
+    <path d="M230,61 L258,61"/><path d="M408,61 L436,61"/>
+    <path d="M596,61 L624,61"/><path d="M794,61 L822,61"/>
+    <path d="M897,84 L897,128 L470,128 L380,150"/>
+    <path d="M458,173 L486,173"/>
+  </g>
+
+  <rect x="30" y="224" width="1040" height="58" rx="7" fill="#17141f" stroke="#6b5324"/>
+  <text x="50" y="246" fill="#f5c87a" font-size="11.5" font-weight="bold">任意一步换位置 = 静默 bug：</text>
+  <text x="50" y="264" fill="#dde6f5" font-size="11">②⇄① → 在途写入时实例已销毁　·　④⇄② → deactivate 里用到的流被提前关　·　⑤⇄④ → Job 取消导致 Ledger 漏记　·　⑦ 提前 → 误报泄漏</text>
+</svg>
+<div class="cap">图 2 · teardownActiveLocked 的 7 步顺序。这是 F0 里最脆弱的一处——拆 PluginManager 时它必须整块移动。</div>
+</div>
+
+<h3>冻结区现有测试覆盖（核实过，有一处我要更正）</h3>
+
+<table>
+<tr><th>F0 面</th><th>覆盖情况</th><th>测试位置</th></tr>
+<tr><td>原子写 + 进程 kill + tmp 清理</td><td class="good">强（100 次迭代压测）</td><td><code>M3BackupMigrationAndKillStressTest:174</code></td></tr>
+<tr><td>迁移失败回滚</td><td class="good">有</td><td><code>M3CrashQuarantineSafeModeAndMigrationTest:265</code><br><span style="font-size:11.5px;color:var(--faint)">（我第一遍 grep "rollback" 得 0 行，以为没覆盖；实际测试名写的是 "rolls back"，是我搜错了）</span></td></tr>
+<tr><td>冷备份防篡改 + 跨设备 Keystore</td><td class="good">有</td><td><code>M3BackupMigrationAndKillStressTest:240</code></td></tr>
+<tr><td>变量会话 drain / 准入 / 租约</td><td class="good">很强（9 个用例）</td><td><code>VariableSessionDrainTest</code></td></tr>
+<tr><td>崩溃归因 + 检疫 + 安全模式</td><td class="good">有</td><td><code>M3CrashQuarantineSafeModeAndMigrationTest</code></td></tr>
+<tr><td><code>teardownActiveLocked</code> <b>顺序</b></td><td class="bad">无（只有行为测试，无顺序断言）</td><td>—</td></tr>
+<tr><td><code>PluginResourceLedger</code></td><td class="bad">弱（测试目录仅 3 行提及）</td><td>—</td></tr>
+<tr><td><code>onTrimMemory</code> 链路</td><td class="bad">弱（仅 3 行）</td><td>—</td></tr>
+<tr><td>泄漏看守回归</td><td class="bad">无</td><td>—</td></tr>
+<tr><td>真机 SQLCipher / WebView / 内存压力</td><td class="bad">无（<code>androidTest</code> 文件数 = <b>0</b>）</td><td>—</td></tr>
+</table>
+
+<!-- ======================================================== -->
+<h2>二、关于「加密可以不要」——一条必须先说的事实</h2>
+
+<div class="callout r">
+<b>在这套代码里，去掉加密不是简化，是改 F0 原语。</b><br><br>
+<code>AtomicFileIo.writeStreamAtomic</code> 里有一段 <code>FilterOutputStream</code> 包装，注释写得很清楚：
+<pre>// Shield `fos` from premature close by wrapping streams (e.g. Tink StreamingAead)
+// so final authentication tags are flushed while `fos.fd` stays open for `fsync()`.
+val nonClosingOut = object : FilterOutputStream(fos) {
+    override fun close() { out.flush() }   // ← 吞掉 close，只 flush
+}</pre>
+这个包装层<b>存在的唯一理由</b>就是加密。Tink 的 <code>StreamingAead</code> 要在 <code>close()</code> 时写完认证标签，
+但一旦真的 close 了 <code>fos</code>，<code>fos.fd.sync()</code> 就没法执行——原子写的 fsync 保证就没了。<br><br>
+<b>也就是说：原子写的正确性和加密的正确性，在同一个 25 行的原语里互相咬合。</b>
+拆掉加密必然要重写它，而它有 40+ 个调用点、覆盖 11 个文件、承载全部持久化。
+</div>
+
+<h4>所以我的建议</h4>
+<ol>
+<li><b>本次重构期内把加密整块冻结</b>（F1 = F0 待遇）。不是因为它神圣，是因为动它就等于动 F0。</li>
+<li><b>「是否去掉加密」单独立项</b>，前置条件是先把 F0 的加固做完（M1）——有了顺序断言、Ledger 回归测试和真机测试，才有资格动这个原语。</li>
+<li><b>收益说明白：</b>去掉 SQLCipher + Tink 能砍掉两个 native 库（Release APK 现在 9.9 MiB，native 是大头），还能让 16KB 对齐检查变得无关紧要。<b>但这是一个独立项目，不是重构的副产品。</b>我没有实测 native 库在 APK 里的实际占比（拿不到 APK），所以不给具体数字。</li>
+</ol>
+
+<!-- ======================================================== -->
+<h2>三、里程碑编排</h2>
+
+<div class="fig">
+<svg viewBox="0 0 1100 420" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono,monospace">
+  <defs><marker id="g1" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#5ad7f0"/></marker>
+  <marker id="g2" markerWidth="8" markerHeight="6" refX="7.5" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#f2718c"/></marker></defs>
+
+  <text x="30" y="22" fill="#8fa3c4" font-size="12">时间轴 →（格宽≈1 天，合计约 18 工作日）</text>
+  <g stroke="#1b2336" stroke-width="1">
+    <line x1="150" y1="34" x2="150" y2="396"/><line x1="270" y1="34" x2="270" y2="396"/>
+    <line x1="390" y1="34" x2="390" y2="396"/><line x1="510" y1="34" x2="510" y2="396"/>
+    <line x1="630" y1="34" x2="630" y2="396"/><line x1="750" y1="34" x2="750" y2="396"/>
+    <line x1="870" y1="34" x2="870" y2="396"/><line x1="990" y1="34" x2="990" y2="396"/>
+  </g>
+  <g font-size="9.5" fill="#5d6f90">
+    <text x="150" y="46" text-anchor="middle">D2</text><text x="270" y="46" text-anchor="middle">D4</text>
+    <text x="390" y="46" text-anchor="middle">D6</text><text x="510" y="46" text-anchor="middle">D8</text>
+    <text x="630" y="46" text-anchor="middle">D10</text><text x="750" y="46" text-anchor="middle">D12</text>
+    <text x="870" y="46" text-anchor="middle">D14</text><text x="990" y="46" text-anchor="middle">D16</text>
+  </g>
+
+  <!-- M0 -->
+  <rect x="32" y="58" width="118" height="34" rx="6" fill="#111d18" stroke="#2f5744" stroke-width="1.4"/>
+  <text x="91" y="74" fill="#6ee7a8" font-size="11" text-anchor="middle" font-weight="bold">M0 地基</text>
+  <text x="91" y="86" fill="#8fa3c4" font-size="9" text-anchor="middle">构建+包体+观测</text>
+
+  <!-- M1 hardening -->
+  <rect x="32" y="100" width="238" height="34" rx="6" fill="#1d131a" stroke="#f2718c" stroke-width="1.8"/>
+  <text x="151" y="116" fill="#ff8ea5" font-size="11" text-anchor="middle" font-weight="bold">M1 F0 加固 + 冻结闸门</text>
+  <text x="151" y="128" fill="#c3a3ad" font-size="9" text-anchor="middle">顺序断言 · Ledger 回归 · androidTest · tmp 前滚</text>
+
+  <!-- M2 -->
+  <rect x="270" y="142" width="180" height="34" rx="6" fill="#0e1a22" stroke="#5ad7f0" stroke-width="1.4"/>
+  <text x="360" y="158" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">M2 纯核抽取</text>
+  <text x="360" y="170" fill="#8fa3c4" font-size="9" text-anchor="middle">StateMachine / Policy 只加不改</text>
+
+  <!-- M3 -->
+  <rect x="270" y="184" width="180" height="34" rx="6" fill="#0e1a22" stroke="#5ad7f0" stroke-width="1.4"/>
+  <text x="360" y="200" fill="#5ad7f0" font-size="11" text-anchor="middle" font-weight="bold">M3 Compose 重构</text>
+  <text x="360" y="212" fill="#8fa3c4" font-size="9" text-anchor="middle">ViewModel · 483行→60行</text>
+
+  <!-- M4 -->
+  <rect x="450" y="226" width="180" height="34" rx="6" fill="#17141f" stroke="#f0b45a" stroke-width="1.4"/>
+  <text x="540" y="242" fill="#f5c87a" font-size="11" text-anchor="middle" font-weight="bold">M4 冷启动三级门</text>
+  <text x="540" y="254" fill="#8fa3c4" font-size="9" text-anchor="middle">改时序 · 单独跑完再合</text>
+
+  <!-- M5 -->
+  <rect x="630" y="268" width="180" height="34" rx="6" fill="#111d18" stroke="#2f5744" stroke-width="1.4"/>
+  <text x="720" y="284" fill="#6ee7a8" font-size="11" text-anchor="middle" font-weight="bold">M5 Baseline Profile</text>
+  <text x="720" y="296" fill="#8fa3c4" font-size="9" text-anchor="middle">依赖 M4 时序定稿</text>
+
+  <!-- M6 -->
+  <rect x="630" y="310" width="300" height="34" rx="6" fill="#1d131a" stroke="#f2718c" stroke-width="1.8"/>
+  <text x="780" y="326" fill="#ff8ea5" font-size="11" text-anchor="middle" font-weight="bold">M6 PluginManager 拆分（最高风险）</text>
+  <text x="780" y="338" fill="#c3a3ad" font-size="9" text-anchor="middle">6 个子步骤 · 每步全绿才进下一步 · teardown 整块搬</text>
+
+  <!-- M7 -->
+  <rect x="930" y="352" width="140" height="34" rx="6" fill="#111d18" stroke="#2f5744" stroke-width="1.4"/>
+  <text x="1000" y="368" fill="#6ee7a8" font-size="11" text-anchor="middle" font-weight="bold">M7 收尾</text>
+  <text x="1000" y="380" fill="#8fa3c4" font-size="9" text-anchor="middle">禁令单一源·桥接JSON</text>
+
+  <!-- deps -->
+  <g stroke="#5ad7f0" stroke-width="1.3" fill="none" marker-end="url(#g1)">
+    <path d="M91,92 L91,100"/>
+    <path d="M270,117 L270,159 L270,159"/>
+    <path d="M450,159 L450,243 L450,243"/>
+    <path d="M630,243 L630,285"/>
+    <path d="M450,201 L600,201 L600,327 L630,327"/>
+    <path d="M930,327 L930,369"/>
+  </g>
+  <path d="M151,134 L151,330 L630,330" stroke="#f2718c" stroke-width="1.6" fill="none"
+        marker-end="url(#g2)" stroke-dasharray="6 4"/>
+  <text x="300" y="354" fill="#f2718c" font-size="10">M1 是 M6 的硬前置：没有顺序断言和 Ledger 回归测试，不许碰 PluginManager</text>
+
+  <rect x="930" y="58" width="140" height="76" rx="7" fill="#1a1426" stroke="#6b5324" stroke-dasharray="5 3"/>
+  <text x="1000" y="80" fill="#f5c87a" font-size="10.5" text-anchor="middle" font-weight="bold">加密去留</text>
+  <text x="1000" y="96" fill="#8fa3c4" font-size="9" text-anchor="middle">独立立项</text>
+  <text x="1000" y="110" fill="#8fa3c4" font-size="9" text-anchor="middle">不在本编排内</text>
+  <text x="1000" y="126" fill="#f0b45a" font-size="9" text-anchor="middle">前置 = M1 完成</text>
+</svg>
+<div class="cap">图 3 · 里程碑依赖与排期。红色虚线是唯一的硬前置约束：M1 不完成，M6 不许开工。</div>
+</div>
+
+<!-- ============ M0 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M0</span><span class="ms-t">地基：构建 / 包体 / 可观测性</span>
+<span class="tag risk-l">风险 低</span><span class="tag">2 天</span><span class="tag froz">F0 交集 无</span></div>
+<div class="ms-b">
+<dl class="kv">
+<dt>为什么先做</dt><dd>这些改动零回归风险，但能把后面每一步的反馈循环缩短一半。先铺路再搬家。</dd>
+<dt>范围</dt><dd>
+① <code>gradle.properties</code> 参数分层（开发机 <code>-Xmx4g</code>/G1GC/<code>parallel=true</code>，CI 保留现有 2 GiB 保守值）<br>
+② 12 个自定义 Task 补 <code>@CacheableTask</code>（输入输出标注已齐，只缺这一个注解）<br>
+③ 开 <code>--configuration-cache</code>（tasks 目录下 <code>project.</code> 零命中，兼容性基础好）<br>
+④ Release 砍 <code>armeabi-v7a</code> 改 ABI splits；Debug 默认只出 arm64<br>
+⑤ 字体删 <code>.ttf</code> 保 <code>.woff</code>（省 27,796 B）<br>
+⑥ 开 Compose 编译器 reports/metrics<br>
+⑦ 补 <code>Trace.beginSection</code> 到已有的 <code>markStage</code> 埋点上
+</dd>
+<dt>验收</dt><dd>二次构建耗时 −50% · 配置缓存命中 · Debug APK 51 MiB → ≤26 MiB · 拿到 skippable 基线数字</dd>
+<dt>回退</dt><dd>全部是配置改动，<code>git revert</code> 单个 commit 即可</dd>
+</dl>
+<div class="callout" style="margin:10px 0 0">
+<b>注意：</b><code>gradle.properties</code> 注释写明「与 <code>build-logic/gradle.properties</code> 保持相同 Kotlin Daemon 参数以复用同一守护进程」——这个约束是真实的，改参数时两边必须同步，否则会起两个 daemon 把内存吃满。
+</div>
+</div></div>
+
+<!-- ============ M1 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M1</span><span class="ms-t">F0 加固 + 冻结闸门　<span style="color:var(--rose);font-size:12.5px">← 你要的「加固」在这里</span></span>
+<span class="tag risk-m">风险 中</span><span class="tag">3 天</span><span class="tag froz">F0 交集 只加不改</span></div>
+<div class="ms-b">
+<dl class="kv">
+<dt>原则</dt><dd><b>不改 F0 任何一行现有逻辑，只补测试、补断言、补恢复路径。</b>这是后面所有拆分的安全网。</dd>
+</dl>
+
+<h4>① 把 <code>teardownActiveLocked</code> 的顺序从「语句排列」变成「可测断言」</h4>
+<pre>// 新增 kernel/src/test — 不改生产代码，用探针记录调用序
+@Test fun `teardown emits the 7 safety steps in exact order`() {
+    val trace = mutableListOf&lt;String&gt;()
+    // 用 fake serviceLocator / resourceLedger / leakWatcher 记录顺序
+    assertEquals(
+        listOf("drain", "deactivate", "unregister", "releaseLedger",
+               "cancelJob", "clearClosures", "leakWatch"),
+        trace)
+}</pre>
+<p style="font-size:13.3px">做完这一条，M6 拆分时哪怕有人把步骤搬错位置，CI 立刻红。<b>这是整个计划里性价比最高的一条。</b></p>
+
+<h4>② <code>PluginResourceLedger</code> 泄漏回归测试（当前覆盖 3 行）</h4>
+<ul style="font-size:13.3px">
+<li>插件 <code>activate</code> 开 N 个流 / 订阅 → <code>deactivate</code> 后 <code>snapshotFor()</code> 的 <code>openFileHandles == 0</code>、<code>activeChildCoroutines == 0</code></li>
+<li>插件故意不关流 → <code>forceClosedLeakedHandles</code> 必须 &gt; 0（验证强关生效，而不是静默放过）</li>
+<li><code>deactivate()</code> 抛异常时，Ledger 仍然完成回收（当前代码用 <code>runCatching</code> 包住，行为正确但无测试）</li>
+</ul>
+
+<h4>③ <code>onTrimMemory</code> 四级链路测试（当前覆盖 3 行）</h4>
+<p style="font-size:13.3px">断言 <code>TRIM_MEMORY_RUNNING_CRITICAL</code> 能一路传到 <code>PluginManager.onTrimMemory</code> → 空闲插件被停用 → <code>mediaRuntime.onTrimMemory</code> → WebView <code>purgeTransientGpuCaches</code>。现在这条链路跨 4 个文件，<b>任何一环断掉都不会有人发现</b>。</p>
+
+<h4>④ 补 <code>androidTest</code>（当前 <b>0 个文件</b>）</h4>
+<p style="font-size:13.3px">SQLCipher 的真实行为、WebView 池、真机内存压力、覆盖安装升级——这些在 JVM 单测里全是假的。
+<code>docs/HANDOFF.md</code> 自己也写了「签名、视觉、连接、跨进程、SQLCipher 和正式旧版升级仍须实际验证」。
+最少补 3 个：SQLCipher 事务 + 崩溃恢复、WebView 池生命周期、低内存下的插件停用。</p>
+
+<h4>⑤ 真正的加固：<code>moveAtomically</code> 第三层回退存在数据丢失窗口</h4>
+<div class="callout r" style="margin:10px 0">
+<b>这是我在 F0 里找到的唯一一处实际漏洞。</b><br><br>
+<code>AtomicFileIo.moveAtomically</code> 有三层回退：<code>ATOMIC_MOVE</code> → <code>REPLACE_EXISTING</code> → <b><code>target.delete()</code> 然后 <code>tmpFile.renameTo(target)</code></b>。<br><br>
+第三层<b>不是原子的</b>。如果进程在 <code>delete()</code> 之后、<code>renameTo()</code> 之前被杀：
+<ol style="margin:8px 0">
+<li>目标文件已删除</li>
+<li><code>.tmp</code> 还在，数据其实还能救</li>
+<li>但下次启动 <code>performStartupTmpCleanup()</code> → <code>cleanResidualTmpFiles()</code> <b>会把这个 <code>.tmp</code> 删掉</b></li>
+<li>→ 数据永久丢失</li>
+</ol>
+我 grep 过，代码里<b>没有任何「孤儿 tmp 前滚恢复」逻辑</b>——清理策略是无条件丢弃。<br><br>
+<b>加固方案（二选一）：</b><br>
+<b>(a) 前滚恢复</b>：<code>cleanResidualTmpFiles</code> 改为——若 <code>X.tmp</code> 存在<b>且 <code>X</code> 不存在</b>，则把 <code>X.tmp</code> 提升为 <code>X</code>（而不是删）；只有 <code>X</code> 也存在时才删 <code>.tmp</code>。改动约 10 行。<br>
+<b>(b) 去掉第三层回退</b>：同文件系统内 <code>ATOMIC_MOVE</code> 在 Android 的 ext4/f2fs 上基本不会失败，第三层可能从未被执行过。直接抛异常让调用方处理，比悄悄进入非原子路径安全。<br><br>
+<b>我倾向 (a)</b>——它向后兼容，且顺带修复「写入完成但重命名前掉电」的场景。<br>
+<b>必须配套</b>：扩展 <code>M3BackupMigrationAndKillStressTest</code> 的 kill 压测，注入「delete 成功 / rename 前被杀」这个具体时序。<br><br>
+<span style="color:var(--faint);font-size:12.5px">⚠ 诚实说明：我<b>没有实测</b>第三层回退在真机上会不会被触发。这个窗口是从代码推导出来的，不是观测到的故障。但修复成本只有 10 行 + 1 个测试，不值得赌。</span>
+</div>
+
+<dl class="kv">
+<dt>验收</dt><dd>顺序断言测试存在并通过 · Ledger/TrimMemory 回归测试存在 · ≥3 个 androidTest 在主力机跑通 · tmp 前滚恢复有专项 kill 测试 · 149 个现有测试全绿</dd>
+<dt>闸门</dt><dd class="bad"><b>M1 未完成，M6 不许开工。</b>这条写进 CI：拆分 PR 必须引用 M1 的测试 ID。</dd>
+</dl>
+</div></div>
+
+<!-- ============ M2 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M2</span><span class="ms-t">纯函数核心抽取（只加不改）</span>
+<span class="tag risk-l">风险 低</span><span class="tag">2 天</span><span class="tag froz">F0 交集 无</span></div>
+<div class="ms-b">
+<dl class="kv">
+<dt>关键手法</dt><dd><b>新增纯函数文件，但先不接线。</b>让新旧逻辑并存，用测试证明两者等价，M6 再切换调用方。这样 M2 本身零风险。</dd>
+<dt>产出</dt><dd>
+<code>PluginStateMachine.kt</code>——把 17 处散落的 <code>record.state = X</code> 归纳成一张 <code>(State, Event) → Transition</code> 表<br>
+<code>QuarantinePolicy.kt</code>——检疫判定（崩溃计数 / 时间窗）<br>
+<code>MemoryReclaimPolicy.kt</code>——哪些插件在哪个 trim level 该被回收<br>
+<span style="color:var(--faint);font-size:12.5px">这三个都是 <code>object</code> + 纯函数，照抄 <code>VariableStateReducer</code> 的形态</span>
+</dd>
+<dt>验收</dt><dd>新状态机对 7×N 的状态事件矩阵有穷举测试 · <b>等价性测试</b>：对现有 17 处赋值点的每一条路径，新表给出相同结果 · 生产代码零改动</dd>
+<dt>回退</dt><dd>删文件即可，没有调用方</dd>
+</dl>
+</div></div>
+
+<!-- ============ M3 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M3</span><span class="ms-t">Compose 层重构</span>
+<span class="tag risk-m">风险 中</span><span class="tag">3 天</span><span class="tag froz">F0 交集 无</span></div>
+<div class="ms-b">
+<dl class="kv">
+<dt>范围</dt><dd>
+① <code>ShellViewModel</code> 承接 13 个 <code>mutableStateOf</code>，对外 <code>StateFlow&lt;ShellUiState&gt;</code><br>
+② <code>setContent{}</code> 483 行 → ≤60 行纯装配<br>
+③ <code>PluginRuntimeSnapshot</code> / <code>HomeEntrySpec</code> 打 <code>@Immutable</code>，列表换 <code>ImmutableList</code><br>
+④ 拆 <code>ColdBackupSafCard</code>(305行) / <code>OverlayMainPane</code>(269行)，<b>按状态读取边界拆，不按视觉区块</b><br>
+⑤ 把 composition 里的磁盘读（<code>pluginControlStore.load()</code>）移到 ViewModel init
+</dd>
+<dt>为什么在 M4 之前</dt><dd>M3 改的是「谁持有状态」，M4 改的是「什么时候初始化」。先把状态归位，M4 的三级门才有地方挂。反过来做会返工。</dd>
+<dt>验收</dt><dd>skippable 比例 ≥85%（对比 M0 基线）· 拉动毛玻璃手柄时 <code>PlanetariumWebShell</code> 重组次数 = 0 · 无 composable 超 120 行</dd>
+<dt>注意</dt><dd class="warn">⑤ 会轻微改变读取时机。<code>ColdStartBridgeAndCrashShieldTest</code> 覆盖了冷启动桥接，改完必须重点看这个测试。</dd>
+</dl>
+</div></div>
+
+<!-- ============ M4 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M4</span><span class="ms-t">冷启动三级门</span>
+<span class="tag risk-h">风险 高</span><span class="tag">3 天</span><span class="tag froz">F0 交集 <b>时序相邻</b></span></div>
+<div class="ms-b">
+<div class="callout r" style="margin:0 0 12px">
+<b>这是唯一一个「不改 F0 代码、但会改 F0 执行时序」的里程碑。</b><br>
+把 <code>EnvelopeKeyManager.initializeAndVerify()</code> 从主线程挪到 IO 线程，<b>代码一行不动，但调用时机变了</b>。
+Keystore 恢复模式的语义是：主密钥缺失但存在密文数据时，拒绝生成新密钥并完整保留数据。
+<b>这个判定必须在任何密文读写发生之前完成</b>——挪到后台之后，必须用 <code>Deferred.await()</code> 严格挡住所有 F0 入口，不能只是「大概率先完成」。
+</div>
+<dl class="kv">
+<dt>三级门</dt><dd>
+<b>Gate-0</b>（同步，&lt;5ms）：崩溃盾 + 窗口配置 → 立刻 <code>setContent</code> 画骨架票面<br>
+<b>Gate-1</b>（IO，并行）：Keystore 校验 + control store + dataVersion map<br>
+<b>Gate-2</b>（Default，依赖 Gate-1）：<code>PluginManager</code> 构造 + bootstrap<br>
+</dd>
+<dt>硬约束</dt><dd class="bad">
+所有 <code>PluginCapabilityProvider</code> 的 13 个工厂方法、<code>storageFor/databaseFor/mediaStoreFor</code> 等，
+<b>入口处一律 <code>await(Gate-1)</code></b>。宁可阻塞，不可在密钥未验证时放行一次读写。
+</dd>
+<dt>验收</dt><dd>
+冷启动 P50 −35%（主力机 <code>am start -W</code> 实测，不是估算）· <code>Application.onCreate</code> ≤10ms（systrace）<br>
+<b>+ 专项：</b>构造「Keystore 主密钥被清除 + 本地有密文」的场景，验证仍然正确进入恢复模式、零数据删除
+</dd>
+<dt>回退</dt><dd>保留 <code>-PlegacyBootSync=true</code> 开关，一个 Gradle property 切回同步启动，便于定位问题</dd>
+</dl>
+</div></div>
+
+<!-- ============ M5 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M5</span><span class="ms-t">Baseline Profile</span>
+<span class="tag risk-l">风险 低</span><span class="tag">2 天</span><span class="tag froz">F0 交集 无</span></div>
+<div class="ms-b">
+<dl class="kv">
+<dt>为什么在 M4 之后</dt><dd>Baseline Profile 录的是实际执行轨迹。M4 会改变启动路径，先录会立刻作废。</dd>
+<dt>范围</dt><dd>新增 <code>:benchmark</code> 模块（<code>com.android.test</code> + macrobenchmark）· 录 启动 / 首次拉开毛玻璃 / 打开副票 三条轨迹 · CI 加过期校验</dd>
+<dt>前置</dt><dd class="warn">macrobenchmark 跑不动现在的 <code>-Xmx832m</code> + SerialGC，需要 M0 的参数分层先落地</dd>
+<dt>验收</dt><dd>叠加在 M4 之上再降 15–25%（这是经验值，不是我测的）</dd>
+</dl>
+</div></div>
+
+<!-- ============ M6 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M6</span><span class="ms-t">PluginManager 拆分　<span style="color:var(--rose);font-size:12.5px">← 全程最高风险</span></span>
+<span class="tag risk-h">风险 高</span><span class="tag">4 天</span><span class="tag froz">F0 交集 <b>直接命中</b></span></div>
+<div class="ms-b">
+<div class="callout r" style="margin:0 0 12px">
+<b>硬前置：M1 必须已完成。</b>没有 <code>teardownActiveLocked</code> 顺序断言和 Ledger 回归测试，这个里程碑不许开工。
+</div>
+
+<h4>六个子步骤，每步独立 commit，每步跑完 149 个测试才进下一步</h4>
+<table style="margin-top:8px">
+<tr><th style="width:52px">步</th><th>内容</th><th style="width:88px">F0 命中</th><th>安全网</th></tr>
+<tr><td class="n">6.1</td><td>抽 <code>PluginContextFactory</code>（<code>:1021-1083</code>，19 个 <code>override val</code>）</td><td class="good">无</td><td>纯搬运，无状态</td></tr>
+<tr><td class="n">6.2</td><td>抽 <code>PluginRegistryStore</code>（<code>records</code> + <code>publishSnapshots</code>）</td><td class="good">无</td><td><code>PluginRuntimeSnapshot</code> 是 data class，StateFlow 去重行为不变</td></tr>
+<tr><td class="n">6.3</td><td>抽 <code>PluginRouteResolver</code>（屏幕 / ScreenContext / shellAction）</td><td class="good">无</td><td><code>M5MainTicketTest</code></td></tr>
+<tr><td class="n">6.4</td><td>接入 M2 的 <code>PluginStateMachine</code>，17 处赋值改走迁移表</td><td class="warn">间接</td><td>M2 的等价性测试</td></tr>
+<tr><td class="n">6.5</td><td class="bad"><b><code>teardownActiveLocked</code> 整块搬入 <code>PluginLifecycleController</code></b><br><span style="font-size:11.5px">函数一个字不改，连注释带 <code>NonCancellable</code> 整体 copy-paste</span></td><td class="bad">直接</td><td class="bad">M1 的顺序断言 + <code>VariableSessionDrainTest</code> 9 个用例</td></tr>
+<tr><td class="n">6.6</td><td>20 个构造参数 → <code>KernelHooks</code> 单接口（13 个回调收敛）</td><td class="good">无</td><td>签名变更，但只有 <code>SkyKernelBootstrap</code> 一个调用方</td></tr>
+</table>
+
+<dl class="kv">
+<dt>铁律</dt><dd>
+① <b><code>PluginManager</code> 公开方法签名一个字不改</b>——门面保持原样，149 个测试不用动<br>
+② <b>6.5 禁止「顺便优化」</b>。整块搬运，不重排、不提取子函数、不改 <code>runCatching</code> 边界<br>
+③ 每步独立 commit，<code>git revert</code> 粒度 = 一个子步骤<br>
+④ <b>不和 M4 并行</b>——两个都改调用时序，同时在飞无法定位回归来源
+</dd>
+<dt>验收</dt><dd>门面 ≤250 行 · 149 测试全绿 · M1 顺序断言全绿 · 无任何 <code>Mutex</code>/<code>synchronized</code> 出现在纯函数层</dd>
+<dt>可中止</dt><dd class="good">6.1–6.3 做完就已有可观收益（50 KB → 约 30 KB）。如果 6.4/6.5 风险感知过高，<b>停在 6.3 是可接受的终态</b>，不是失败。</dd>
+</dl>
+</div></div>
+
+<!-- ============ M7 ============ -->
+<div class="ms">
+<div class="ms-h"><span class="ms-id">M7</span><span class="ms-t">收尾</span>
+<span class="tag risk-l">风险 低</span><span class="tag">1.5 天</span><span class="tag froz">F0 交集 无</span></div>
+<div class="ms-b">
+<dl class="kv">
+<dt>范围</dt><dd>
+① 禁令清单单一事实源：抽到 <code>build-logic/forbidden-apis.toml</code>，<b>删掉从未运行的 <code>plugin-detekt.yml</code></b>（需要你先拍板改 <code>PLAN.md:628-629</code> 的措辞）<br>
+② <code>pushJsonToShell</code> 改用 <code>kotlinx.serialization</code> 构造信封，不再手工拼 JSON<br>
+③ <code>PluginTestHarness</code>(36 KB) 移出 main source set → <code>:plugin-api-testing</code><br>
+④ 删除 / 重命名 Drive 根目录那三个漂移的前端副本（含 8 处已被移除的 <code>backdrop-filter</code>）<br>
+⑤ <code>VerifyAndStageShellAssetsTask</code> 增加「仓库内不得存在第二份 app.js」检查
+</dd>
+<dt>验收</dt><dd>禁令清单单一来源 · 桥接层无字符串拼 JSON · Release APK 不含测试夹具</dd>
+</dl>
+</div></div>
+
+<!-- ======================================================== -->
+<h2>四、贯穿全程的闸门</h2>
+
+<div class="grid2">
+<div class="box">
+<h4 class="bad">每个 PR 的准入检查（写进 CI）</h4>
+<ol style="font-size:13.2px">
+<li>diff 是否触碰 F0 文件清单？触碰则必须标注 <code>[F0-TOUCH]</code> 并说明理由</li>
+<li><code>teardownActiveLocked</code> 顺序断言是否通过</li>
+<li>149 个 <code>@Test</code> 全绿</li>
+<li>合并后 manifest 不含 <code>android.permission.INTERNET</code></li>
+<li><code>CheckPluginForbiddenApisTask</code> / <code>CheckMergedManifestSecurityTask</code> / <code>checkReleaseNativeLib16KbAlignment</code> 通过</li>
+<li><code>deferredReport</code> 与 <code>D-01..D-06</code> 登记表一致</li>
+<li>gitleaks 无命中</li>
+</ol>
+</div>
+<div class="box">
+<h4 class="warn">立即停工的信号</h4>
+<ul style="font-size:13.2px">
+<li>任何一个 <code>VariableSessionDrainTest</code> 用例变红 —— 说明碰到了 drain 协议</li>
+<li>kill 压测的 tmp 清理断言变红 —— 说明碰到了原子写</li>
+<li>为了让测试通过而修改测试断言（而不是修代码）</li>
+<li>出现「先这样，后面再补测试」的 commit</li>
+<li>M6 子步骤跳步</li>
+</ul>
+<h4 class="warn" style="margin-top:16px">不要同时做的组合</h4>
+<ul style="font-size:13.2px">
+<li>M4 ✕ M6（都改时序）</li>
+<li>M3 ✕ M6（都改状态归属）</li>
+<li>任何里程碑 ✕ 加密去留</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================== -->
+<h2>五、这份编排里我没验证的</h2>
+<ul style="font-size:13.4px">
+<li><b>所有工期都是估算</b>，不是基于你的实际节奏。18 个工作日是按「一个人全职、熟悉这套代码」算的。</li>
+<li><b><code>moveAtomically</code> 第三层回退的数据丢失窗口是代码推导，不是观测到的故障。</b>我没有真机复现过。Android 同文件系统的 <code>ATOMIC_MOVE</code> 极少失败，这条路径可能从未被执行。但修复成本极低。</li>
+<li><b>M4 的 −35% 是目标值不是预测值。</b>我没跑过真机。</li>
+<li><b>M5 的 15–25% 是行业经验值</b>，不是对这个项目的测算。</li>
+<li><b><code>BackupAndMigrationManager</code>(45 KB) 和 <code>KernelTaskSchedulerManager</code>(40 KB) 我没读完实现</b>，所以<b>故意没有给它们排里程碑</b>。它们大量命中 F0（回滚、重命名、pre-restore 交换），在我读完之前不该动。等 M6 走通、拆分手法被验证之后再评估。</li>
+<li><b>0.8.0 的 6 MB / 4.8 MB 归档包仍然传不过来</b>（环境约 1 MB 上限）。本次分析基于 <code>kira-main-ticket-source-update.zip</code>，已用 <code>versionCode 13</code> + <code>HANDOFF.md</code> 确认是 0.8.0 的更新版本，但与那两个包未做字节级比对。</li>
+</ul>
+
+<p style="color:var(--faint);font-size:12.5px;margin-top:40px;border-top:1px solid var(--line);padding-top:16px">
+配套文件：<code>kira_抽象结构现状与重构方案.html</code>（抽象结构）· <code>kira_重构与性能优化计划_v1.md</code>（性能与构建细节）。云盘内容未做任何修改。
+</p>
+
+</div></body></html>

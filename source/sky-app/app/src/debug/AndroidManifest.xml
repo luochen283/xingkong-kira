@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- PLAN.md Sec 9.2: Never request legacy external storage permissions even in debug LeakCanary builds -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        tools:node="remove" />
+
+    <application>
+        <!-- Keep LeakCanary internal activities strictly non-exported (PLAN.md Sec 5.4) -->
+        <activity
+            android:name="leakcanary.internal.activity.LeakActivity"
+            android:exported="false"
+            tools:replace="android:exported">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <activity-alias
+            android:name="leakcanary.internal.activity.LeakLauncherActivity"
+            tools:node="remove" />
+        <activity
+            android:name="leakcanary.internal.RequestPermissionActivity"
+            android:exported="false" />
+        <receiver
+            android:name="leakcanary.internal.NotificationReceiver"
+            android:exported="false" />
+    </application>
+
+</manifest>

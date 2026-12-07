@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- PLAN.md 9.3: Deep sky dark window background + forceDarkAllowed=false -->
+    <style name="Theme.PlanetariumSky" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#04060D</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+    </style>
+</resources>

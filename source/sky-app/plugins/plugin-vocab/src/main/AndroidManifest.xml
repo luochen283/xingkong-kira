@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 与 build.gradle.kts 的 kernelPlugin { permissions(Permission.POST_NOTIFICATIONS) } 1:1：每日提醒（计划第 9 节）。
+         插件不声明 activity / service / receiver / provider；后台任务走宿主的 TaskScheduler。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+</manifest>

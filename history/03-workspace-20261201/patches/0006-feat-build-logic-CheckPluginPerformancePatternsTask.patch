@@ -1,0 +1,422 @@
+From 575f67a825b3829754d7addafefec54fa6c2f1ce Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 08:40:07 +0000
+Subject: [PATCH 06/13] =?UTF-8?q?feat(build-logic):=20=E6=96=B0=E5=A2=9E?=
+ =?UTF-8?q?=20CheckPluginPerformancePatternsTask=20=E8=BF=90=E8=A1=8C?=
+ =?UTF-8?q?=E6=9C=9F=E6=80=A7=E8=83=BD=E9=9D=99=E6=80=81=E6=A3=80=E6=9F=A5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+现有 CheckPluginForbiddenApisTask 只拦安全问题（网络/File/反射/裸线程），
+性能问题零拦截。四类典型慢代码编译、Lint、字节码扫描、内存 Fake 单测全部放行。
+
+新任务按行级模式匹配拦截：
+  ERROR P1  LaunchedEffect/DisposableEffect 的 key 使用 PluginScreenContext 变量
+  ERROR P2  @Composable 体内直接访问 database/storage/kv/mediaStore
+  WARN  P3  循环体内逐条 inTransaction
+  WARN  P4  Lazy 列表 items(...) 未给 key
+  WARN  P5  observeEntries() 直接 collectAsState
+
+- 标 @CacheableTask（现有 12 个 Task 都没标，本任务先行示范）
+- 支持 // kira-perf-ignore: <原因> 豁免，原因不得为空，可 grep 审计
+- P2 预计算 LaunchedEffect/launch/produceState 等安全作用域区间，
+  块内 I/O 不误报（已用故意写错的样本验证）
+- 对现有 3 个插件 dry-run：0 error / 0 warn
+
+注意：这是正则匹配不是 AST 解析，必然有误报，故只有 P1/P2 设为 error。
+---
+ .../KernelPluginConventionPlugin.kt           |  26 +-
+ .../CheckPluginPerformancePatternsTask.kt     | 333 ++++++++++++++++++
+ 2 files changed, 358 insertions(+), 1 deletion(-)
+ create mode 100644 build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/tasks/CheckPluginPerformancePatternsTask.kt
+
+diff --git a/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/KernelPluginConventionPlugin.kt b/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/KernelPluginConventionPlugin.kt
+index f625e60..4af8d12 100644
+--- a/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/KernelPluginConventionPlugin.kt
++++ b/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/KernelPluginConventionPlugin.kt
+@@ -6,6 +6,7 @@ import com.android.build.api.variant.LibraryAndroidComponentsExtension
+ import com.android.build.api.variant.ScopedArtifacts
+ import dev.planetarium.sky.buildlogic.tasks.CheckAssetYamlCoverageTask
+ import dev.planetarium.sky.buildlogic.tasks.CheckPluginForbiddenApisTask
++import dev.planetarium.sky.buildlogic.tasks.CheckPluginPerformancePatternsTask
+ import dev.planetarium.sky.buildlogic.tasks.CheckPluginManifestPermissionsTask
+ import dev.planetarium.sky.buildlogic.tasks.GeneratePluginManifestTask
+ import dev.planetarium.sky.buildlogic.tasks.ProcessPluginAssetsTask
+@@ -256,10 +257,33 @@ class KernelPluginConventionPlugin : Plugin<Project> {
+                         CheckPluginForbiddenApisTask::compiledClassDirs,
+                     )
+ 
++                // 运行期性能模式检查：拦 @Composable 体内直接 I/O、effect key 不稳等
++                // 安全扫描覆盖不到、但真机必卡的写法。纯源码级，不需要编译产物。
++                val checkPerfPatterns = tasks.register<CheckPluginPerformancePatternsTask>(
++                    "check${capVariant}PluginPerformancePatterns"
++                ) {
++                    group = "verification"
++                    description = "Checks plugin runtime performance anti-patterns for $capVariant."
++                    pluginId.set(kernelExt.id)
++                    val perfKtDir = layout.projectDirectory.dir("src/main/kotlin")
++                    if (perfKtDir.asFile.isDirectory) {
++                        sourceDir.set(perfKtDir)
++                    }
++                    stampFile.set(
++                        layout.buildDirectory.file("reports/guards/perf-patterns-${variant.name}.txt")
++                    )
++                }
++
+                 tasks.matching {
+                     it.name == "check" || it.name == "assemble$capVariant"
+                 }.configureEach {
+-                    dependsOn(checkForbiddenApis, checkManifestPerms, checkAssetYaml, processPluginAssetsTask)
++                    dependsOn(
++                        checkForbiddenApis,
++                        checkPerfPatterns,
++                        checkManifestPerms,
++                        checkAssetYaml,
++                        processPluginAssetsTask,
++                    )
+                 }
+             }
+         }
+diff --git a/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/tasks/CheckPluginPerformancePatternsTask.kt b/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/tasks/CheckPluginPerformancePatternsTask.kt
+new file mode 100644
+index 0000000..a84d51a
+--- /dev/null
++++ b/build-logic/src/main/kotlin/dev/planetarium/sky/buildlogic/tasks/CheckPluginPerformancePatternsTask.kt
+@@ -0,0 +1,333 @@
++package dev.planetarium.sky.buildlogic.tasks
++
++import org.gradle.api.DefaultTask
++import org.gradle.api.GradleException
++import org.gradle.api.file.DirectoryProperty
++import org.gradle.api.file.RegularFileProperty
++import org.gradle.api.provider.Property
++import org.gradle.api.tasks.CacheableTask
++import org.gradle.api.tasks.Input
++import org.gradle.api.tasks.InputDirectory
++import org.gradle.api.tasks.Optional
++import org.gradle.api.tasks.OutputFile
++import org.gradle.api.tasks.PathSensitive
++import org.gradle.api.tasks.PathSensitivity
++import org.gradle.api.tasks.TaskAction
++
++/**
++ * 插件运行期性能模式静态检查。
++ *
++ * 与 [CheckPluginForbiddenApisTask] 的分工：那个任务拦的是**安全**问题（网络、File、
++ * 反射、WebView、裸线程），本任务拦的是**性能**问题。两者都不能代替真机验收。
++ *
++ * 背景：框架此前对插件的性能零约束，而最容易出错的恰好是「把数据加载写进 Compose
++ * 组合作用域」这一类——编译、Lint、字节码扫描、内存 Fake 单测全部放行，装进真机才卡。
++ *
++ * 实现方式是**行级正则模式匹配**，不是真正的 Kotlin AST 解析，因此：
++ * - 只对最典型、歧义最小的写法报错；其余报警告。
++ * - 必然存在误报。所有规则都支持用 `// kira-perf-ignore: <原因>` 在**同一行或上一行**
++ *   豁免，原因不得为空，审查时可 grep 全仓豁免点。
++ *
++ * ERROR 级（阻断构建）：
++ *  - P1 `LaunchedEffect` / `DisposableEffect` 的 key 直接使用 `PluginScreenContext` 变量
++ *  - P2 `@Composable` 函数体内直接调用 `.database.` / `.storage.` / `.kv.` / `.mediaStore.`
++ *
++ * WARN 级（仅提示）：
++ *  - P3 循环体内调用 `inTransaction`
++ *  - P4 `items(...)` 未提供 `key =`
++ *  - P5 `observeEntries()` 直接 `collectAsState()`
++ */
++@CacheableTask
++abstract class CheckPluginPerformancePatternsTask : DefaultTask() {
++
++    private companion object {
++        const val IGNORE_MARKER = "kira-perf-ignore:"
++
++        /** 组合作用域内直接访问持久化能力。捕获 `xxx.database.query(` 这类。 */
++        val CAPABILITY_CALL = Regex("""\.(database|storage|kv|mediaStore)\s*\.""")
++
++        /** `LaunchedEffect(screen)` / `DisposableEffect(screenCtx, ...)`。 */
++        val EFFECT_CALL = Regex("""\b(LaunchedEffect|DisposableEffect)\s*\(([^)]*)\)""")
++
++        /** 形参里声明为 PluginScreenContext 的变量名。 */
++        val SCREEN_CTX_PARAM = Regex("""(\w+)\s*:\s*PluginScreenContext\b""")
++
++        val COMPOSABLE_ANNOTATION = Regex("""^\s*@Composable\b""")
++        val FUN_DECL = Regex("""^\s*(?:(?:private|internal|public|inline|suspend)\s+)*fun\s+""")
++        val LOOP_DECL = Regex("""^\s*(?:for|while)\s*\(|\.(forEach|map|filter|onEach)\s*\{""")
++        val IN_TRANSACTION = Regex("""\binTransaction\s*[({]""")
++        val LAZY_ITEMS = Regex("""\bitems\s*\(""")
++        val LAZY_LIST = Regex("""\b(LazyColumn|LazyRow|LazyVerticalGrid|LazyHorizontalGrid)\s*[({]""")
++        val OBSERVE_ENTRIES_STATE = Regex("""observeEntries\s*\(\s*\)\s*\.?\s*collectAsState""")
++
++        /** 在这些作用域内访问持久化能力是正确写法，不应判为 P2。 */
++        val SAFE_SCOPE_OPENER = Regex(
++            """\b(LaunchedEffect|produceState|rememberCoroutineScope|remember|withContext|runCatching)\b""" +
++                """|\.launch\s*[({]|\blaunch\s*\{""",
++        )
++    }
++
++    @get:Input
++    abstract val pluginId: Property<String>
++
++    @get:InputDirectory
++    @get:Optional
++    @get:PathSensitive(PathSensitivity.RELATIVE)
++    abstract val sourceDir: DirectoryProperty
++
++    @get:OutputFile
++    abstract val stampFile: RegularFileProperty
++
++    @TaskAction
++    fun verify() {
++        val errors = mutableListOf<String>()
++        val warnings = mutableListOf<String>()
++        val ignored = mutableListOf<String>()
++
++        val srcRoot = sourceDir.orNull?.asFile
++        if (srcRoot != null && srcRoot.isDirectory) {
++            srcRoot.walkTopDown()
++                .filter { it.isFile && it.extension == "kt" }
++                .sortedBy { it.relativeTo(srcRoot).invariantSeparatorsPath }
++                .forEach { srcFile ->
++                    val rel = srcFile.relativeTo(srcRoot).invariantSeparatorsPath
++                    scanFile(rel, srcFile.readText(), errors, warnings, ignored)
++                }
++        }
++
++        val report = buildString {
++            appendLine("Plugin performance pattern check — ${pluginId.orNull.orEmpty()}")
++            appendLine("errors=${errors.size} warnings=${warnings.size} ignored=${ignored.size}")
++            errors.forEach { appendLine("ERROR  $it") }
++            warnings.forEach { appendLine("WARN   $it") }
++            ignored.forEach { appendLine("IGNORE $it") }
++        }
++        val stamp = stampFile.get().asFile
++        stamp.parentFile?.mkdirs()
++        stamp.writeText(report)
++
++        warnings.forEach { logger.warn("[kira-perf] $it") }
++        ignored.forEach { logger.lifecycle("[kira-perf] 已豁免：$it") }
++
++        if (errors.isNotEmpty()) {
++            throw GradleException(
++                buildString {
++                    appendLine("插件 '${pluginId.orNull.orEmpty()}' 存在 ${errors.size} 处运行期性能问题：")
++                    errors.forEach { appendLine("  - $it") }
++                    appendLine()
++                    appendLine("修法见 docs/PLUGIN_DEV_GUIDE.md「组合作用域内不要做 I/O」。")
++                    appendLine("确属误报时，在该行或其上一行加注释豁免，原因必须写明：")
++                    appendLine("    // $IGNORE_MARKER 这里读的是常量表，不触发磁盘 I/O")
++                },
++            )
++        }
++    }
++
++    private fun scanFile(
++        rel: String,
++        rawText: String,
++        errors: MutableList<String>,
++        warnings: MutableList<String>,
++        ignored: MutableList<String>,
++    ) {
++        val lines = stripComments(rawText).lines()
++        val rawLines = rawText.lines()
++
++        // 收集本文件中类型为 PluginScreenContext 的形参名
++        val screenCtxNames = mutableSetOf<String>()
++        rawText.lineSequence().forEach { line ->
++            SCREEN_CTX_PARAM.findAll(line).forEach { screenCtxNames += it.groupValues[1] }
++        }
++        // registerScreen("x") { screen -> ... } 的 lambda 形参也算
++        Regex("""registerScreen\s*\([^)]*\)\s*\{\s*(\w+)\s*->""")
++            .findAll(rawText)
++            .forEach { screenCtxNames += it.groupValues[1] }
++
++        val composableLineRanges = findComposableBodies(lines)
++        // 预计算「安全协程作用域」的行区间：LaunchedEffect / produceState / launch { } 等
++        // 块内部的持久化访问是正确写法，不能误判为 P2。
++        val safeScopeRanges = findSafeScopeBodies(lines)
++        var lazyListDepthLine = -1
++
++        lines.forEachIndexed { idx, line ->
++            val lineNo = idx + 1
++            fun ignoreReason(): String? = extractIgnoreReason(rawLines, idx)
++
++            fun report(level: MutableList<String>, rule: String, msg: String) {
++                val reason = ignoreReason()
++                if (reason != null) {
++                    ignored += "$rel:$lineNo [$rule] $msg（原因：$reason）"
++                } else {
++                    level += "$rel:$lineNo [$rule] $msg"
++                }
++            }
++
++            // P1 — effect key 使用了逐帧可能变化的 PluginScreenContext
++            EFFECT_CALL.find(line)?.let { m ->
++                val keys = m.groupValues[2].split(',').map { it.trim() }
++                val bad = keys.firstOrNull { it in screenCtxNames }
++                if (bad != null) {
++                    report(
++                        errors,
++                        "P1",
++                        "${m.groupValues[1]} 的 key 使用了 PluginScreenContext 变量 '$bad'。" +
++                            "该对象由内核按路由会话提供，不应作为 effect key；" +
++                            "请改用 '$bad.pluginContext' 或真正的业务键。",
++                    )
++                }
++            }
++
++            // P2 — @Composable 体内直接访问持久化能力（协程/记忆作用域内除外）
++            if (composableLineRanges.any { idx in it } && CAPABILITY_CALL.containsMatchIn(line)) {
++                val inSafeScope = safeScopeRanges.any { idx in it } ||
++                    SAFE_SCOPE_OPENER.containsMatchIn(line)
++                if (!inSafeScope) {
++                    val cap = CAPABILITY_CALL.find(line)?.groupValues?.get(1).orEmpty()
++                    report(
++                        errors,
++                        "P2",
++                        "在 @Composable 体内直接访问 context.$cap。" +
++                            "持久化访问必须放进 LaunchedEffect / produceState / rememberCoroutineScope.launch，" +
++                            "否则每次重组都会重跑一次解密或 SQLCipher 查询。",
++                    )
++                }
++            }
++
++            // P3 — 循环体内开事务
++            if (LOOP_DECL.containsMatchIn(line)) lazyListDepthLine = idx
++            if (IN_TRANSACTION.containsMatchIn(line) && idx - lazyListDepthLine in 1..6) {
++                report(
++                    warnings,
++                    "P3",
++                    "疑似在循环体内逐条调用 inTransaction。一次用户操作应合并为一个事务；" +
++                        "「实时持久化」指的是不拖延落盘，不是每条单独开事务。",
++                )
++            }
++
++            // P4 — Lazy 列表未给 key
++            if (LAZY_ITEMS.containsMatchIn(line) && !line.contains("key")) {
++                val nearLazyList = (maxOf(0, idx - 8) until idx).any { LAZY_LIST.containsMatchIn(lines[it]) }
++                if (nearLazyList) {
++                    report(
++                        warnings,
++                        "P4",
++                        "Lazy 列表的 items(...) 未提供 key = { ... }，增删条目时会整列重建。",
++                    )
++                }
++            }
++
++            // P5 — 整张 KV 快照直接订阅
++            if (OBSERVE_ENTRIES_STATE.containsMatchIn(line)) {
++                report(
++                    warnings,
++                    "P5",
++                    "observeEntries() 每次任意键变化都会发射整张 Map，直接 collectAsState 会导致全量重组。" +
++                        "建议在上游 map/distinctUntilChanged 到真正关心的字段。",
++                )
++            }
++        }
++    }
++
++    /**
++     * 返回所有「安全协程/记忆作用域」的行区间。
++     * 这些块内部做 I/O 是**正确**写法，P2 不应报错。
++     */
++    private fun findSafeScopeBodies(lines: List<String>): List<IntRange> {
++        val ranges = mutableListOf<IntRange>()
++        lines.forEachIndexed { i, line ->
++            if (!SAFE_SCOPE_OPENER.containsMatchIn(line)) return@forEachIndexed
++            if (!line.contains('{')) return@forEachIndexed
++            var depth = 0
++            var k = i
++            while (k < lines.size) {
++                depth += lines[k].count { it == '{' } - lines[k].count { it == '}' }
++                if (depth <= 0) break
++                k++
++            }
++            ranges += i..minOf(k, lines.size - 1)
++        }
++        return ranges
++    }
++
++    /** 返回所有 `@Composable fun` 的大致行区间（按大括号配平，足够本任务使用）。 */
++    private fun findComposableBodies(lines: List<String>): List<IntRange> {
++        val ranges = mutableListOf<IntRange>()
++        var i = 0
++        while (i < lines.size) {
++            if (COMPOSABLE_ANNOTATION.containsMatchIn(lines[i])) {
++                var j = i + 1
++                while (j < lines.size && !FUN_DECL.containsMatchIn(lines[j])) j++
++                if (j >= lines.size) break
++                var depth = 0
++                var started = false
++                var k = j
++                while (k < lines.size) {
++                    depth += lines[k].count { it == '{' } - lines[k].count { it == '}' }
++                    if (lines[k].contains('{')) started = true
++                    if (started && depth <= 0) break
++                    k++
++                }
++                ranges += j..minOf(k, lines.size - 1)
++                i = k + 1
++            } else {
++                i++
++            }
++        }
++        return ranges
++    }
++
++    /** 在当前行或上一行寻找豁免注释，返回非空原因。 */
++    private fun extractIgnoreReason(rawLines: List<String>, idx: Int): String? {
++        for (candidate in listOf(idx, idx - 1)) {
++            if (candidate < 0 || candidate >= rawLines.size) continue
++            val pos = rawLines[candidate].indexOf(IGNORE_MARKER)
++            if (pos >= 0) {
++                val reason = rawLines[candidate].substring(pos + IGNORE_MARKER.length).trim()
++                if (reason.isNotEmpty()) return reason
++            }
++        }
++        return null
++    }
++
++    /** 去掉行注释、块注释与字符串字面量，避免注释/文案触发误报。 */
++    private fun stripComments(src: String): String {
++        val sb = StringBuilder(src.length)
++        var i = 0
++        var inLine = false
++        var inBlock = false
++        var inStr = false
++        var inTriple = false
++        while (i < src.length) {
++            val c = src[i]
++            val next = if (i + 1 < src.length) src[i + 1] else '\u0000'
++            when {
++                inLine -> {
++                    if (c == '\n') { inLine = false; sb.append(c) } else sb.append(' ')
++                    i++
++                }
++                inBlock -> {
++                    if (c == '*' && next == '/') { inBlock = false; sb.append("  "); i += 2 }
++                    else { sb.append(if (c == '\n') c else ' '); i++ }
++                }
++                inTriple -> {
++                    if (c == '"' && next == '"' && i + 2 < src.length && src[i + 2] == '"') {
++                        inTriple = false; sb.append("   "); i += 3
++                    } else { sb.append(if (c == '\n') c else ' '); i++ }
++                }
++                inStr -> {
++                    if (c == '\\') { sb.append("  "); i += 2 }
++                    else if (c == '"') { inStr = false; sb.append(' '); i++ }
++                    else { sb.append(if (c == '\n') c else ' '); i++ }
++                }
++                c == '/' && next == '/' -> { inLine = true; sb.append("  "); i += 2 }
++                c == '/' && next == '*' -> { inBlock = true; sb.append("  "); i += 2 }
++                c == '"' && next == '"' && i + 2 < src.length && src[i + 2] == '"' -> {
++                    inTriple = true; sb.append("   "); i += 3
++                }
++                c == '"' -> { inStr = true; sb.append(' '); i++ }
++                else -> { sb.append(c); i++ }
++            }
++        }
++        return sb.toString()
++    }
++}
+-- 
+2.39.5
+
