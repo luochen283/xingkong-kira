@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Milestone Plugin — 独立抽离插件演示页</title>
+  <link rel="stylesheet" href="../styles.css" />
+  <style>
+    body {
+      padding: 20px;
+      overflow-y: auto;
+      justify-content: flex-start;
+    }
+    .plugin-sandbox-card {
+      width: min(94vw, 440px);
+      margin: 16px auto;
+      padding: 18px;
+      border-radius: 14px;
+      background: hsla(226, 38%, 6.5%, 0.92);
+      border: 1px solid hsla(214, 34%, 44%, 0.28);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .plugin-sandbox-card h1 {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      color: var(--text-primary);
+    }
+    .plugin-sandbox-card p {
+      font-size: 11px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+    .plugin-Canvas-box {
+      position: relative;
+      width: 100%;
+      height: 220px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid hsla(196, 60%, 68%, 0.26);
+      background: hsl(232, 48%, 3.2%);
+    }
+    .plugin-row-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .plugin-ms-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: hsla(224, 38%, 8%, 0.68);
+      border: 1px solid hsla(216, 28%, 32%, 0.32);
+    }
+    .plugin-ms-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .plugin-ms-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .plugin-ms-info strong {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+    .plugin-ms-info small {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 8px;
+      color: var(--text-muted);
+    }
+    .plugin-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid hsla(194, 65%, 68%, 0.36);
+      background: hsla(218, 42%, 14%, 0.65);
+      color: var(--star-white);
+      font-size: 10px;
+      cursor: pointer;
+    }
+    .plugin-head-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <section class="plugin-sandbox-card">
+    <div class="plugin-head-actions">
+      <h1>里程碑任务星图（独立插件包）</h1>
+      <button type="button" class="plugin-btn" id="addStarBtn">+ 新增里程碑星</button>
+    </div>
+    <p>
+      本模块已从主页面 <code>national_planetarium_deep_sky_ticket.html</code> 与 <code>app.js</code> 中完整剥离，
+      作为后续可按需装载的独立插件存放于 <code>plugins/milestone-plugin.js</code>。
+    </p>
+    <div class="plugin-Canvas-box" id="pluginSkyStage">
+      <canvas id="pluginSkyCanvas" style="width:100%;height:100%;display:block;"></canvas>
+    </div>
+    <div class="plugin-row-list" id="pluginMilestoneRows"></div>
+  </section>
+
+  <script src="../app.js"></script>
+  <script src="./milestone-plugin.js"></script>
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {
+      const catalogLib = new StellarCatalogLib();
+      const starfield = new StarfieldEngine({
+        skyStage: document.getElementById('pluginSkyStage'),
+        skyCanvas: document.getElementById('pluginSkyCanvas'),
+        scrollAxisModeLabel: null,
+        scrollDeclinationText: null,
+        catalogLib
+      });
+      const mockApp = { catalogLib, starfield };
+      window.MilestoneStarPlugin.mount(mockApp);
+      starfield.initScene();
+      starfield.setActiveChart('milestone-quest', { scrollX: 0.25 });
+
+      const rowsEl = document.getElementById('pluginMilestoneRows');
+      const renderRows = () => {
+        rowsEl.innerHTML = '';
+        const chart = window.MilestoneStarPlugin.getChart();
+        const latest = window.MilestoneStarPlugin.getLatestUnlockedStar();
+        chart.stars.forEach((st) => {
+          const isLatest = latest && latest.id === st.id && st.unlocked !== false;
+          const row = document.createElement('div');
+          row.className = 'plugin-ms-row';
+
+          const left = document.createElement('div');
+          left.className = 'plugin-ms-left';
+          left.appendChild(catalogLib.createDomStarNode({
+            mag: st.mag,
+            spectral: st.spectral,
+            state: st.unlocked === false ? 'locked' : isLatest ? 'latest' : 'unlocked'
+          }));
+
+          const info = document.createElement('div');
+          info.className = 'plugin-ms-info';
+          info.innerHTML = `<strong>${st.name}</strong><small>${st.milestoneTitle} · ${st.dec}</small>`;
+          left.appendChild(info);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'plugin-btn';
+          btn.textContent = isLatest ? '✦ 最新焦点' : st.unlocked !== false ? '已解锁' : '解锁';
+          btn.addEventListener('click', () => {
+            window.MilestoneStarPlugin.toggleStarUnlock(st.id);
+            renderRows();
+          });
+
+          row.appendChild(left);
+          row.appendChild(btn);
+          rowsEl.appendChild(row);
+        });
+      };
+
+      document.getElementById('addStarBtn').addEventListener('click', () => {
+        window.MilestoneStarPlugin.addMilestoneStar();
+        renderRows();
+      });
+
+      renderRows();
+
+      let last = performance.now();
+      const loop = (now) => {
+        const dt = Math.min(0.05, (now - last) * 0.001);
+        last = now;
+        starfield.update(dt, false);
+        starfield.renderMainSky(now);
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>

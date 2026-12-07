@@ -4,6 +4,11 @@
 *.zip    binary
 *.skypkg binary
 *.png    binary
+*.ttf    binary
+*.woff   binary
+*.woff2  binary
+*.gz     binary
+
 
 # 补丁与差异文件保持文本可 diff
 *.patch text eol=lf

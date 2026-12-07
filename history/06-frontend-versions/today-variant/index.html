@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>今日词卡</title>
+<link rel="stylesheet" href="today.css" />
+</head>
+<body>
+<!-- 主票面板：受限制模板（无 JavaScript、无外网引用、无内联事件）。
+     交互热区由插件宿主自身的 Compose 层叠在底部两个按钮上，HTML 只负责视觉。 -->
+<main class="ticket" aria-label="今日词卡">
+  <svg class="corner tl" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+    <path d="M1 8V1H8" />
+  </svg>
+  <svg class="corner tr" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+    <path d="M1 8V1H8" />
+  </svg>
+  <svg class="corner bl" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+    <path d="M1 8V1H8" />
+  </svg>
+  <svg class="corner br" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+    <path d="M1 8V1H8" />
+  </svg>
+
+  <header class="ticket-header">
+    <div class="deck-col">
+      <span class="deck-tag">牌组</span>
+      <div class="deck-box">
+        <svg class="deck-constellation" viewBox="0 0 56 56" fill="none" aria-hidden="true">
+          <circle cx="28" cy="28" r="22" stroke="hsla(218,28%,28%,0.42)" stroke-width="0.75" stroke-dasharray="1.5 2.5" />
+          <path d="M14 14L28 28L43 42M12 36L28 28L42 15" stroke="hsla(192,70%,84%,0.45)" stroke-width="0.9" />
+          <circle cx="14" cy="14" r="2.1" fill="hsla(44,96%,96%,0.99)" />
+          <circle cx="28" cy="28" r="1.8" fill="hsla(188,100%,97%,0.99)" />
+          <circle cx="43" cy="42" r="1.5" fill="hsla(30,100%,95%,0.98)" />
+          <circle cx="12" cy="36" r="1.3" fill="hsla(212,100%,98%,0.98)" />
+          <circle cx="42" cy="15" r="1.4" fill="hsla(210,40%,98%,0.96)" />
+        </svg>
+        <span class="deck-code">{{code}}</span>
+      </div>
+    </div>
+
+    <div class="deck-meta">
+      <div class="deck-kicker">OBSERVATION DECK</div>
+      <h1 class="deck-title">{{title}}</h1>
+      <div class="deck-coords">{{meta}}</div>
+    </div>
+  </header>
+
+  <section class="progress-section" aria-label="牌组进度">
+    <div class="progress-head">
+      <div class="progress-label">
+        <span>牌组进度</span>
+        <span class="en">DISTANCE VERNIER</span>
+      </div>
+      <div class="progress-readout">{{seen}} / {{total}} · <strong>{{percent}}%</strong> · <span class="dist">{{ly}} ly</span></div>
+    </div>
+
+    <div class="vernier">
+      <div class="vernier-ticks" aria-hidden="true"></div>
+      <div class="progress-track">
+        <div class="progress-fill" style="width: {{percent}}%;"></div>
+        <div class="progress-cursor" style="left: {{percent}}%;">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 1L9.2 6.8L15 8L9.2 9.2L8 15L6.8 9.2L1 8L6.8 6.8L8 1Z" fill="hsla(188,100%,97%,0.99)" />
+            <circle cx="8" cy="8" r="1.5" fill="#ffffff" />
+          </svg>
+        </div>
+      </div>
+      <div class="distance-scale" aria-hidden="true">
+        <span>0 ly</span>
+        <span>5 ly</span>
+        <span>10 ly</span>
+        <span>15 ly</span>
+        <span>20 ly</span>
+        <span>25 ly</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="action-row" aria-label="学习与复习">
+    <div class="action-btn is-active">
+      <svg class="btn-corner tl" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 9V2.5C1 1.67 1.67 1 2.5 1H9" />
+        <circle cx="3.2" cy="3.2" r="0.65" fill="currentColor" stroke="none" />
+      </svg>
+      <svg class="btn-corner tr" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 9V2.5C1 1.67 1.67 1 2.5 1H9" />
+        <circle cx="3.2" cy="3.2" r="0.65" fill="currentColor" stroke="none" />
+      </svg>
+      <svg class="btn-corner bl" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 5V11.5C1 12.33 1.67 13 2.5 13H9" />
+      </svg>
+      <svg class="btn-corner br" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 5V11.5C1 12.33 1.67 13 2.5 13H9" />
+      </svg>
+
+      <div class="btn-light-chamber" aria-hidden="true">
+        <div class="btn-top-hairline"></div>
+        <div class="btn-emitter-glow"></div>
+        <div class="beam-halo"></div>
+        <div class="beam-core"></div>
+      </div>
+
+      <div class="btn-content">
+        <svg class="btn-icon" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5C7.8 14.2 12.2 12 14 12C15.8 12 20.2 14.2 24 19.5" stroke-opacity="0.72" />
+          <line x1="14" y1="3.5" x2="14" y2="23.5" stroke-opacity="0.45" stroke-dasharray="1.5 2.5" />
+          <path d="M14 5.5L15.6 10.4L20.5 12L15.6 13.6L14 18.5L12.4 13.6L7.5 12L12.4 10.4L14 5.5Z" />
+          <line x1="6.5" y1="22.5" x2="21.5" y2="22.5" stroke-opacity="0.55" />
+        </svg>
+        <span class="btn-title">学习</span>
+        <span class="btn-sub">{{learnSub}}</span>
+      </div>
+    </div>
+
+    <div class="action-btn">
+      <svg class="btn-corner tl" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 9V2.5C1 1.67 1.67 1 2.5 1H9" />
+        <circle cx="3.2" cy="3.2" r="0.65" fill="currentColor" stroke="none" />
+      </svg>
+      <svg class="btn-corner tr" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 9V2.5C1 1.67 1.67 1 2.5 1H9" />
+        <circle cx="3.2" cy="3.2" r="0.65" fill="currentColor" stroke="none" />
+      </svg>
+      <svg class="btn-corner bl" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 5V11.5C1 12.33 1.67 13 2.5 13H9" />
+      </svg>
+      <svg class="btn-corner br" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
+        <path d="M1 5V11.5C1 12.33 1.67 13 2.5 13H9" />
+      </svg>
+
+      <div class="btn-content">
+        <svg class="btn-icon" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="14" x2="24" y2="14" stroke-opacity="0.55" />
+          <path d="M7.5 14A6.5 6.5 0 0 1 20.5 14" />
+          <path d="M22.5 14A8.5 8.5 0 0 1 5.5 14" stroke-opacity="0.45" stroke-dasharray="2 2.5" />
+          <line x1="14" y1="5" x2="14" y2="9.5" />
+          <line x1="14" y1="18.5" x2="14" y2="23" stroke-opacity="0.55" />
+          <circle cx="14" cy="14" r="1.5" fill="currentColor" stroke="none" />
+        </svg>
+        <span class="btn-title">复习</span>
+        <span class="btn-sub">{{reviewSub}}</span>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

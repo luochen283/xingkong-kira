@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NATIONAL PLANETARIUM — Deep Sky Ticket</title>
+  <link rel="stylesheet" href="./styles.css?v=052m4" />
+  <link rel="stylesheet" href="./subticket-template/subticket-template.css?v=052m4" />
+</head>
+<body>
+  <!-- 窗口级底层深空微星点 -->
+  <div class="ambient-space" aria-hidden="true"></div>
+
+  <!-- 共享 SVG 图标符号库 -->
+  <svg class="svg-icon-defs" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;">
+    <defs>
+      <symbol id="icon-starburst" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2.5v4.5M12 17v4.5M2.5 12H7M17 12h4.5" />
+        <path d="M12 7.2 13.4 10.6 16.8 12 13.4 13.4 12 16.8 10.6 13.4 7.2 12 10.6 10.6Z" />
+      </symbol>
+      <symbol id="icon-equatorial" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5" />
+        <ellipse cx="12" cy="12" rx="4" ry="8.5" />
+        <path d="M3.8 12h16.4M5.4 7.6h13.2M5.4 16.4h13.2" />
+      </symbol>
+      <symbol id="icon-nebula" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 12c0-1.6 1.4-2.8 3-2.5 2.2.4 3.4 2.8 2.6 5-1.1 3-4.6 4.4-7.6 3.2-3.7-1.5-5.3-5.9-3.6-9.5 1.8-3.8 6.4-5.5 10.2-3.9" />
+        <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="icon-compass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="7.5" />
+        <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+        <circle cx="12" cy="12" r="1.8" />
+      </symbol>
+      <symbol id="icon-telescope" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 11.2 18.2 5.4l2.3 5.2-14.7 4.4z" />
+        <path d="M10.8 13.4 8.2 20M12.6 12.8 15.8 20M11.6 13.1v6.4" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- 移动端竖向门票固定高度舞台 -->
+  <main class="mobile-ticket-stage">
+    <section class="ticket-shell" id="ticketShell" aria-label="天文馆星空门票">
+      <!-- 动态外框描边 SVG -->
+      <svg id="ticketOuterBorderSvg" class="ticket-outer-border-svg" aria-hidden="true"></svg>
+
+      <!-- 左侧边缘手势右滑感应热区 -->
+      <div class="left-edge-swipe-zone" id="leftEdgeSwipeZone" title="右滑拉出副票目录">
+        <span class="edge-swipe-glow-bar"></span>
+      </div>
+
+      <!-- 第一层：可扩展双向卷轴星空画布 -->
+      <div class="sky-scroll-stage" id="skyScrollStage">
+        <canvas id="starfieldCanvas"></canvas>
+        <div class="scroll-axis-pill" id="scrollAxisHint">
+          <span id="scrollAxisModeLabel">VERTICAL SCROLL</span>
+          <strong id="scrollDeclinationText">DEC +45.3°</strong>
+        </div>
+      </div>
+
+      <!-- 第二层：顶部票面标题与准星装饰（含右上角可扩展预留区） -->
+      <header class="sky-hud-header">
+        <div class="planetarium-brand">
+          <h1>NATIONAL<br />PLANETARIUM</h1>
+          <p class="micro-label sub-motto">SEE MORE<br />BEYOND</p>
+        </div>
+        <div class="sky-hud-right">
+          <div class="hud-compass-deco" aria-hidden="true">
+            <svg><use href="#icon-compass"></use></svg>
+          </div>
+          <p class="micro-label right-align">THE UNIVERSE<br />ALWAYS WELCOMES</p>
+          <div class="ticket-serial">
+            TICKET NO.<br />NP-20250308-0017
+          </div>
+          <!-- 右上角预留扩展插槽：默认提供极简历元天球游标填补留白，可通过 mountUpperRightSlot 替换 -->
+          <div class="sky-upper-right-reserve" id="skyUpperRightSlot" data-slot="sky-upper-right">
+            <div class="reserve-vernier-stamp" aria-hidden="true">
+              <span class="vernier-ticks"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="vernier-code">J2000.0 · 20H 38M</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 第三层：固定高度纯 GPU translate3d 观测毛玻璃面板（零 height 重排 + 预烘焙深空模糊缓存层） -->
+      <section class="glass-sheet-wrapper" id="glassSheetWrapper" aria-label="观测毛玻璃面板">
+        <div class="glass-sheet-clip" id="glassSheetClip">
+          <div class="glass-sheet-surface" id="glassSheetSurface">
+            <!-- 预烘焙深空星云高斯模糊缓存画布（替代昂贵的实时 CSS backdrop-filter） -->
+            <canvas id="glassFrostedBgCanvas" class="glass-frosted-bg-canvas" aria-hidden="true"></canvas>
+
+            <!-- 顶部提拉手柄（观察窗激活期间亦全程支持随时推拉调节） -->
+            <div class="glass-pull-handle" id="glassPullHandle" role="slider" aria-label="上下拉动调节毛玻璃高度">
+              <span class="glass-pull-pill"></span>
+            </div>
+
+            <!-- 毛玻璃内部顶栏 -->
+            <div class="glass-integrated-header">
+              <div class="integrated-active-badge">
+                <span class="badge-svg-wrap" id="activeHeaderIcon">
+                  <svg><use href="#icon-equatorial"></use></svg>
+                </span>
+                <span class="badge-colon">:</span>
+                <div class="badge-text-group">
+                  <strong id="activeHeaderTitle">天鹅座深空</strong>
+                  <small id="activeHeaderCode">CYGNUS // DEEP SKY</small>
+                </div>
+              </div>
+              <div class="header-horizon-line"></div>
+              <div class="integrated-header-actions">
+                <button type="button" class="integrated-compass-trigger" id="lensLockBtn" title="校准星象并触发脉冲" aria-label="校准星象并触发脉冲">
+                  <svg><use href="#icon-compass"></use></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 蓝图网格舞台 & 擦雾望远镜目镜 -->
+            <div class="blueprint-panel-box" id="frostWipeStage">
+              <div class="blueprint-grid-texture"></div>
+              <div class="blueprint-crosses"></div>
+              <canvas id="wipedApertureCanvas"></canvas>
+              <div class="glass-content-FoldViewport" id="glassFoldViewport">
+                <div class="glass-content-slot" id="glassContentSlot" data-slot="glass-cards"></div>
+              </div>
+            </div>
+          </div>
+          <div class="glass-sheet-bottom-rim" aria-hidden="true"></div>
+        </div>
+
+        <!-- 主票底部微缩标语栏（独立固定于底端，推拉毛玻璃时零重排） -->
+        <footer class="main-footer-bar">
+          <div class="footer-left-motto">
+            FROM EARTH<br />TO A MORE CURIOUS TOMORROW
+          </div>
+          <div class="footer-right-tags">
+            EXPLORE<span>·</span>OBSERVE<span>·</span>BELONG
+          </div>
+        </footer>
+      </section>
+
+      <!-- 第四层（第二页）：左侧倾斜齿孔副票目录（已清空预设一级与二级菜单，仅保留系统设置与插件动态注册槽） -->
+      <div class="stub-backdrop" id="stubBackdrop"></div>
+      <aside class="ticket-stub-drawer" id="ticketStubDrawer" aria-label="副票星表目录">
+        <svg id="stubPerforationSvg" class="stub-perforation-svg" aria-hidden="true"></svg>
+        <div class="stub-inner-content">
+          <div class="stub-top-header">
+            <div class="stub-brand-title">NATIONAL<br />PLANETARIUM</div>
+            <div class="stub-crosshair-deco" aria-hidden="true"></div>
+            <p class="micro-label stub-sub-label">A BRIGHTER<br />HUMANITY</p>
+          </div>
+
+          <div class="stub-menu-scroll" id="stubMenuScroll">
+            <!-- 副票置顶彩蛋入口：用户账户（纯离线免签终端彩蛋） -->
+            <div class="stub-nav-block stub-expandable-group" data-block="account">
+              <button type="button" class="stub-primary-item"
+                      data-subticket-id="account"
+                      data-subticket-title="用户账户"
+                      data-subticket-code="USER // OBSERVER PASS"
+                      data-subticket-subtitle="LOCAL SOVEREIGNTY &amp; ZERO-ACCOUNT OBSERVATORY"
+                      data-subticket-serial="PASS NO.&#10;NP-FREE-0000">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">用户账户</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">USER</span>
+                  <span class="stub-jump-arrow">▸</span>
+                </span>
+              </button>
+            </div>
+
+            <!-- 动态插件目录挂载槽（默认腾空，供后续业务插件按需注册一级章节与二级子菜单） -->
+            <div class="stub-plugin-nav-slot" id="stubPluginNavSlot" data-slot="stub-plugin-nav"></div>
+
+            <!-- 核心收纳入口：系统设置（委托独立通用联票模板包 SubTicketTemplate 展开分类设置） -->
+            <div class="stub-nav-block stub-expandable-group" data-block="settings">
+              <button type="button" class="stub-primary-item"
+                      data-subticket-id="settings"
+                      data-subticket-title="系统设置"
+                      data-subticket-code="SYS // SETTINGS"
+                      data-subticket-subtitle="PREFERENCES, BACKUP &amp; KERNEL MODULES"
+                      data-subticket-serial="SHEET NO.&#10;NP-20250308-SYS">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">系统设置</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">SYS</span>
+                  <span class="stub-jump-arrow">▸</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="stub-footer-meta">
+            <p class="micro-label">STARS CONNECT<br />US ALL</p>
+            <p class="micro-label stub-bottom-code">STARS CHART<br />NO. 2 ASTRAL CATALOGUE</p>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 独立通用副票展开模板包 -->
+  <script src="./subticket-template/subticket-template.js?v=052m4" type="7465e70f63fd93f65d37bdd6-text/javascript"></script>
+  <!-- 主票核心引擎（原版视差与阻尼参数 + 三档画质/缓存中枢） -->
+  <script src="./app.js?v=052m4" type="7465e70f63fd93f65d37bdd6-text/javascript"></script>
+  <script src="./bridge/host-bridge.js?v=052m4" type="7465e70f63fd93f65d37bdd6-text/javascript"></script>
+<script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="7465e70f63fd93f65d37bdd6-|49" defer></script></body>
+</html>
