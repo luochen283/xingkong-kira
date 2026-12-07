@@ -1,0 +1,22 @@
+# ==============================================================================
+# PLAN.md D-05 `[暂定·可扩展]` — 资源大小与尺寸上限配置文件
+#
+# 规则：
+# 1. 所有构建期任务与运行时代码统一从本文件读取上限，禁止硬编码为代码常量。
+# 2. 以下数值为当前暂定值（PLAN.md 7.5），插件可在 `kernelPlugin { assetLimits { ... } }`
+#    中填写 `reason` 单独放宽；执行模型不得收紧上限或删除放宽机制。
+# ==============================================================================
+schema_version = 1
+
+[bundled_limits]
+static_bitmap_max_bytes = 1048576        # 1 MB
+static_bitmap_max_edge_px = 4096         # 4096 px
+animated_image_max_bytes = 2097152       # 2 MB
+lottie_max_bytes = 1048576               # 1 MB
+raw_single_file_max_bytes = 5242880      # 5 MB (D-05 raw/ 兜底目录单文件上限)
+plugin_total_max_bytes = 10485760        # 10 MB (单插件资源总量上限)
+
+[runtime_media_limits]
+import_single_max_bytes = 20971520       # 20 MB (MediaStore.import 运行时导入暂定上限)
+import_document_max_bytes = 268435456    # 256 MiB (DocumentPicker SAF 流式导入上限)
+

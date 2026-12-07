@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The isolated M1 test package does not include LeakCanary runtime components. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="kira M2 测试" tools:replace="android:label" />
+</manifest>

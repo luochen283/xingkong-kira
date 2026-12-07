@@ -1,0 +1,518 @@
+From 1885f9e7ce9debb7b012e92c1eb80d4b15279c23 Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 10:35:37 +0000
+Subject: [PATCH 13/13] =?UTF-8?q?feat(kernel):=20M2=20=E6=8A=BD=E5=8F=96?=
+ =?UTF-8?q?=20QuarantinePolicy=20/=20MemoryReclaimPolicy=20=E7=BA=AF?=
+ =?UTF-8?q?=E5=87=BD=E6=95=B0=E6=A0=B8=E5=BF=83?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+继 PluginStateMachine 之后，把另外两处判定逻辑从命令式代码里抽出来。
+同样零生产调用方，删掉本文件工程行为不变。
+
+【QuarantinePolicy】对应 CrashAttributionEngine:136-168。
+原逻辑与「读账本 -> 更新计数 -> fsync 写回 -> 再判定」交织在 80 行函数里，
+想验证滑动窗口边界必须先造出完整磁盘账本。抽出后可直接穷举时间戳组合。
+拆成三个纯函数：foldCrashWindow / foldConsecutiveBootCrashes / evaluate。
+
+其中 foldConsecutiveBootCrashes 是最易写错的一条——同一 bootSession 内
+连崩多次只计一次，否则一次启动连崩 3 次会被误判为「连续 3 次启动崩溃」。
+
+三个阈值常量**转引用** CrashAttributionEngine 而非复制数值，避免双份事实源。
+唯一无法转引用的是 MAX_RETAINED_TIMESTAMPS：原实现 :139 是裸字面量
+takeLast(16)，已在常量注释与测试断言中标注，M6 接线时应替换掉那处字面量。
+
+【MemoryReclaimPolicy】对应 PluginManager.onTrimMemory:697-712。
+判定条件与 tryLock 并发控制、deactivatePlugin 副作用写在同一个循环里。
+抽出后「哪个 trim 等级会连可见插件一起回收」变成一句可断言的话。
+
+特别测了 reclaimsVisiblePlugin 的**非单调性**：原码是
+，所以 15 触发、16 不触发、20 又触发。
+这种条件只测边界会漏，用例逐档断言 5/10/15/16/20/40/60/80。
+TrimLevel 常量在本对象内重新声明，使纯核不依赖 Android，可在 JVM 单测直跑。
+
+【测试】KernelPoliciesEquivalenceTest 13 个用例，每条标注原实现行号，
+含窗口边界（cutoff 用 >= 故 now-W 保留、now-W-1 丢弃）、裁剪保留最新、
+端到端两次崩溃触发隔离、超窗口不累积、以及 7×2×2×7 的决策表穷举。
+---
+ .../planetarium/sky/kernel/KernelPolicies.kt  | 171 +++++++++++
+ .../kernel/KernelPoliciesEquivalenceTest.kt   | 288 ++++++++++++++++++
+ 2 files changed, 459 insertions(+)
+ create mode 100644 kernel/src/main/kotlin/dev/planetarium/sky/kernel/KernelPolicies.kt
+ create mode 100644 kernel/src/test/kotlin/dev/planetarium/sky/kernel/KernelPoliciesEquivalenceTest.kt
+
+diff --git a/kernel/src/main/kotlin/dev/planetarium/sky/kernel/KernelPolicies.kt b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/KernelPolicies.kt
+new file mode 100644
+index 0000000..2051512
+--- /dev/null
++++ b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/KernelPolicies.kt
+@@ -0,0 +1,171 @@
++package dev.planetarium.sky.kernel
++
++import dev.planetarium.sky.pluginapi.PluginState
++
++// ==============================================================================
++// M2 — 内核判定策略（纯函数核心）
++// ==============================================================================
++//
++// 本文件与 PluginStateMachine 一样：**目前没有任何生产调用方**。
++// M2 阶段只把散落在命令式代码里的判定规则抽成可穷举测试的纯函数，
++// 接线是 M6 的事。删掉本文件，工程行为完全不变。
++//
++// 共同的建模约束：
++//  - 不做 I/O，不持锁，不碰 Android
++//  - 不产生副作用，只返回「该怎么做」的描述
++//  - 输入只包含**影响判定结果**的字段
++
++/**
++ * 自动隔离判定（对应 `CrashAttributionEngine.recordCrashAndEvaluateQuarantine`
++ * 中 `:160-168` 的 `when` 块）。
++ *
++ * 现状问题：判定逻辑与「读账本 → 更新计数 → fsync 写回 → 再判定」交织在一个
++ * 80 行函数里。想验证「10 分钟窗口边界上到底算不算第 N 次」，必须先造出
++ * 完整的磁盘账本。抽出来之后可以直接穷举时间戳组合。
++ */
++object QuarantinePolicy {
++
++    // 这四个常量**转引用** CrashAttributionEngine 的定义，而不是复制数值。
++    // 复制会产生双份事实源：改了一边忘另一边，策略与实际行为就悄悄分叉了。
++    // 等 M6 接线、CrashAttributionEngine 改为调用本策略之后，
++    // 定义可以反向搬到这里，届时那边转引用本处。
++
++    /** 10 分钟滑动窗口内达到该次数即隔离。 */
++    const val WINDOW_CRASH_THRESHOLD: Int = CrashAttributionEngine.WINDOW_CRASH_THRESHOLD
++
++    /** 连续启动期崩溃达到该次数即隔离。 */
++    const val CONSECUTIVE_BOOT_CRASH_THRESHOLD: Int =
++        CrashAttributionEngine.CONSECUTIVE_BOOT_CRASH_THRESHOLD
++
++    /** 滑动窗口长度。 */
++    const val WINDOW_MS: Long = CrashAttributionEngine.TEN_MINUTES_MS
++
++    /**
++     * 每个插件最多保留的近期崩溃时间戳条数（防账本无限增长）。
++     *
++     * **注意：这一项无法转引用。** 原实现 `CrashAttributionEngine.kt:139` 写的是
++     * 裸字面量 `.takeLast(16)`，没有对应常量。这里保持同值并在等价性测试中断言，
++     * M6 接线时应把那处字面量替换为本常量，消除这个唯一的双份事实源。
++     */
++    const val MAX_RETAINED_TIMESTAMPS: Int = 16
++
++    /** 判定结果。 */
++    sealed interface Decision {
++        /** 不隔离。 */
++        data object Keep : Decision
++
++        /** 应当隔离，[reasonKind] 说明触发的是哪条规则。 */
++        data class Quarantine(val reasonKind: ReasonKind, val count: Int) : Decision
++    }
++
++    enum class ReasonKind {
++        /** 10 分钟内连续异常。 */
++        WindowBurst,
++
++        /** 连续多次启动期崩溃。 */
++        ConsecutiveBootCrash,
++    }
++
++    /**
++     * 把一次新崩溃并入滑动窗口，返回裁剪后的时间戳列表。
++     *
++     * 纯函数：不读不写账本。对应 `CrashAttributionEngine.kt:136-140`。
++     *
++     * @param previous 该插件已记录的时间戳（可能含已过期项）
++     * @param now 本次崩溃时刻
++     */
++    fun foldCrashWindow(previous: List<Long>, now: Long): List<Long> {
++        val cutoff = now - WINDOW_MS
++        return (previous.filter { it >= cutoff } + now).takeLast(MAX_RETAINED_TIMESTAMPS)
++    }
++
++    /**
++     * 启动期连续崩溃计数的推进规则（对应 `:143-151`）。
++     *
++     * 关键点：**同一个 bootSession 内的多次崩溃只计一次**。
++     * 否则一次启动里插件连崩 3 次就会被误判为「连续 3 次启动崩溃」。
++     *
++     * @return 新的连续计数；非启动期窗口时原样返回 [previousCount]
++     */
++    fun foldConsecutiveBootCrashes(
++        previousCount: Int,
++        lastCrashedBootSession: Long?,
++        currentBootSession: Long,
++        isStartupWindow: Boolean,
++    ): Int = when {
++        !isStartupWindow -> previousCount
++        lastCrashedBootSession == currentBootSession -> previousCount
++        else -> previousCount + 1
++    }
++
++    /**
++     * 最终判定。对应 `:160-168` 的 `when` 块，分支优先级一致：
++     * 窗口突发优先于连续启动崩溃。
++     */
++    fun evaluate(windowCrashCount: Int, consecutiveBootCrashes: Int): Decision = when {
++        windowCrashCount >= WINDOW_CRASH_THRESHOLD ->
++            Decision.Quarantine(ReasonKind.WindowBurst, windowCrashCount)
++        consecutiveBootCrashes >= CONSECUTIVE_BOOT_CRASH_THRESHOLD ->
++            Decision.Quarantine(ReasonKind.ConsecutiveBootCrash, consecutiveBootCrashes)
++        else -> Decision.Keep
++    }
++}
++
++/**
++ * 内存压力下的插件回收判定（对应 `PluginManager.onTrimMemory`，`:697-710`）。
++ *
++ * 现状问题：判定条件 `forceAll || id != currentlyVisiblePluginId` 和
++ * `tryLock` 并发控制、`deactivatePlugin` 副作用写在同一个循环里。
++ * 抽出来之后，「哪个 trim 等级会连可见插件一起回收」变成一句可断言的话。
++ */
++object MemoryReclaimPolicy {
++
++    /**
++     * `ComponentCallbacks2` 的等级常量。这里重新声明是为了让本对象
++     * **不依赖 Android**，保持纯函数核心可在 JVM 单测直接跑。
++     * 数值与 `android.content.ComponentCallbacks2` 一致。
++     */
++    object TrimLevel {
++        const val RUNNING_MODERATE: Int = 5
++        const val RUNNING_LOW: Int = 10
++        const val RUNNING_CRITICAL: Int = 15
++        const val UI_HIDDEN: Int = 20
++        const val BACKGROUND: Int = 40
++        const val MODERATE: Int = 60
++        const val COMPLETE: Int = 80
++    }
++
++    /**
++     * 该等级是否连**当前可见**的插件也一并回收。
++     *
++     * 对应 `:701` 的 `val forceAll = level >= 20 || level == 15`。
++     *
++     * 注意这个条件不是单调的：`RUNNING_CRITICAL(15)` 会强制回收，
++     * 但比它大的 `UI_HIDDEN(20)` 之前的 `RUNNING_LOW(10)` 不会。
++     * 语义是「进程即将被杀(15)」或「UI 已不可见(>=20)」两类场景。
++     */
++    fun reclaimsVisiblePlugin(level: Int): Boolean =
++        level >= TrimLevel.UI_HIDDEN || level == TrimLevel.RUNNING_CRITICAL
++
++    /**
++     * 单个插件在本次内存压力下是否应被停用。
++     *
++     * 对应 `:703-712` 的循环体判定部分（不含 `tryLock` 与实际停用动作）。
++     *
++     * @param state 插件当前状态
++     * @param isStopping 是否已有停止操作在途
++     * @param isCurrentlyVisible 是否是用户当前正在看的插件
++     */
++    fun shouldDeactivate(
++        state: PluginState,
++        isStopping: Boolean,
++        isCurrentlyVisible: Boolean,
++        level: Int,
++    ): Boolean {
++        // 已在停止中的插件不参与：内存回收不得排在一个不配合的停止操作后面
++        if (isStopping) return false
++        // 只有活跃插件才有可回收的会话资源
++        if (state != PluginState.ACTIVE) return false
++        return reclaimsVisiblePlugin(level) || !isCurrentlyVisible
++    }
++}
+diff --git a/kernel/src/test/kotlin/dev/planetarium/sky/kernel/KernelPoliciesEquivalenceTest.kt b/kernel/src/test/kotlin/dev/planetarium/sky/kernel/KernelPoliciesEquivalenceTest.kt
+new file mode 100644
+index 0000000..b7e1cb5
+--- /dev/null
++++ b/kernel/src/test/kotlin/dev/planetarium/sky/kernel/KernelPoliciesEquivalenceTest.kt
+@@ -0,0 +1,288 @@
++package dev.planetarium.sky.kernel
++
++import dev.planetarium.sky.pluginapi.PluginState
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * M2 — [QuarantinePolicy] 与 [MemoryReclaimPolicy] 的等价性证明。
++ *
++ * 与 [PluginStateMachineEquivalenceTest] 同样的定位：
++ * 这两个策略对象**没有生产调用方**，唯一的风险是规则写错后被 M6 照着接线。
++ * 每个用例都标注了它对应的原实现行号（基线 0.8.0 / versionCode 13）。
++ */
++class KernelPoliciesEquivalenceTest {
++
++    // ==========================================================================
++    // QuarantinePolicy — 对应 CrashAttributionEngine.recordCrashAndEvaluateQuarantine
++    // ==========================================================================
++
++    @Test
++    fun `thresholds stay bound to CrashAttributionEngine`() {
++        // 这三项是转引用而非复制，断言在这里是为了让「有人把转引用改回字面量」立刻可见
++        assertEquals(
++            CrashAttributionEngine.WINDOW_CRASH_THRESHOLD,
++            QuarantinePolicy.WINDOW_CRASH_THRESHOLD,
++        )
++        assertEquals(
++            CrashAttributionEngine.CONSECUTIVE_BOOT_CRASH_THRESHOLD,
++            QuarantinePolicy.CONSECUTIVE_BOOT_CRASH_THRESHOLD,
++        )
++        assertEquals(CrashAttributionEngine.TEN_MINUTES_MS, QuarantinePolicy.WINDOW_MS)
++
++        // 这一项无法转引用：原实现 CrashAttributionEngine.kt:139 是裸字面量 takeLast(16)。
++        // 断言固定值，M6 接线时应把那处字面量换成本常量。
++        assertEquals(
++            "若此处变更，必须同步修改 CrashAttributionEngine.kt:139 的 takeLast(16)",
++            16,
++            QuarantinePolicy.MAX_RETAINED_TIMESTAMPS,
++        )
++    }
++
++    @Test
++    fun `crash window drops entries older than the sliding window`() {
++        // 对应 :136-140
++        val now = 1_000_000L
++        val w = QuarantinePolicy.WINDOW_MS
++
++        val folded = QuarantinePolicy.foldCrashWindow(
++            previous = listOf(
++                now - w - 1,   // 刚好过期（cutoff 是 now - w，严格小于即丢弃）
++                now - w,       // 恰在边界上，保留
++                now - 1,       // 窗口内
++            ),
++            now = now,
++        )
++        assertEquals(listOf(now - w, now - 1, now), folded)
++    }
++
++    @Test
++    fun `crash window is capped to avoid unbounded ledger growth`() {
++        // 对应 :139 takeLast(16)
++        val now = 1_000_000L
++        val many = (1..50).map { now - it.toLong() }.reversed()
++        val folded = QuarantinePolicy.foldCrashWindow(many, now)
++
++        assertEquals(QuarantinePolicy.MAX_RETAINED_TIMESTAMPS, folded.size)
++        assertEquals("裁剪必须保留最新的，丢弃最老的", now, folded.last())
++    }
++
++    @Test
++    fun `crash window on an empty history yields exactly one entry`() {
++        val folded = QuarantinePolicy.foldCrashWindow(emptyList(), 42L)
++        assertEquals(listOf(42L), folded)
++    }
++
++    @Test
++    fun `consecutive boot crashes count once per boot session`() {
++        // 对应 :143-151。这是最容易写错的一条：
++        // 同一次启动里连崩 3 次，不等于「连续 3 次启动崩溃」。
++        val session = 777L
++
++        // 同一 session 内重复崩溃：计数不推进
++        assertEquals(
++            1,
++            QuarantinePolicy.foldConsecutiveBootCrashes(
++                previousCount = 1,
++                lastCrashedBootSession = session,
++                currentBootSession = session,
++                isStartupWindow = true,
++            ),
++        )
++        // 新 session：计数 +1
++        assertEquals(
++            2,
++            QuarantinePolicy.foldConsecutiveBootCrashes(
++                previousCount = 1,
++                lastCrashedBootSession = session,
++                currentBootSession = session + 1,
++                isStartupWindow = true,
++            ),
++        )
++        // 首次崩溃（无历史 session）
++        assertEquals(
++            1,
++            QuarantinePolicy.foldConsecutiveBootCrashes(
++                previousCount = 0,
++                lastCrashedBootSession = null,
++                currentBootSession = session,
++                isStartupWindow = true,
++            ),
++        )
++        // 非启动期：计数完全不动
++        assertEquals(
++            5,
++            QuarantinePolicy.foldConsecutiveBootCrashes(
++                previousCount = 5,
++                lastCrashedBootSession = null,
++                currentBootSession = session,
++                isStartupWindow = false,
++            ),
++        )
++    }
++
++    @Test
++    fun `window burst takes priority over consecutive boot crashes`() {
++        // 对应 :161-167 的 when 分支顺序
++        val d = QuarantinePolicy.evaluate(windowCrashCount = 9, consecutiveBootCrashes = 9)
++        assertEquals(
++            QuarantinePolicy.Decision.Quarantine(QuarantinePolicy.ReasonKind.WindowBurst, 9),
++            d,
++        )
++    }
++
++    @Test
++    fun `evaluate matches the original threshold comparisons`() {
++        val wt = QuarantinePolicy.WINDOW_CRASH_THRESHOLD
++        val ct = QuarantinePolicy.CONSECUTIVE_BOOT_CRASH_THRESHOLD
++
++        // 低于两个阈值 -> 保留
++        assertEquals(
++            QuarantinePolicy.Decision.Keep,
++            QuarantinePolicy.evaluate(wt - 1, ct - 1),
++        )
++        // 窗口达阈值（原码是 >=，不是 >）
++        assertEquals(
++            QuarantinePolicy.Decision.Quarantine(QuarantinePolicy.ReasonKind.WindowBurst, wt),
++            QuarantinePolicy.evaluate(wt, 0),
++        )
++        // 连续启动崩溃达阈值
++        assertEquals(
++            QuarantinePolicy.Decision.Quarantine(
++                QuarantinePolicy.ReasonKind.ConsecutiveBootCrash, ct,
++            ),
++            QuarantinePolicy.evaluate(0, ct),
++        )
++    }
++
++    @Test
++    fun `two crashes inside the window trigger quarantine end to end`() {
++        // 串起 fold + evaluate，模拟真实的「10 分钟内第 2 次崩溃」
++        val t0 = 5_000_000L
++        val first = QuarantinePolicy.foldCrashWindow(emptyList(), t0)
++        assertEquals(
++            QuarantinePolicy.Decision.Keep,
++            QuarantinePolicy.evaluate(first.size, 0),
++        )
++
++        val second = QuarantinePolicy.foldCrashWindow(first, t0 + 60_000L)
++        assertEquals(2, second.size)
++        assertEquals(
++            QuarantinePolicy.Decision.Quarantine(QuarantinePolicy.ReasonKind.WindowBurst, 2),
++            QuarantinePolicy.evaluate(second.size, 0),
++        )
++    }
++
++    @Test
++    fun `crashes spread beyond the window never accumulate`() {
++        var times = emptyList<Long>()
++        var t = 0L
++        repeat(10) {
++            t += QuarantinePolicy.WINDOW_MS + 1
++            times = QuarantinePolicy.foldCrashWindow(times, t)
++            assertEquals("每次都应只剩当前这一条", 1, times.size)
++            assertEquals(
++                QuarantinePolicy.Decision.Keep,
++                QuarantinePolicy.evaluate(times.size, 0),
++            )
++        }
++    }
++
++    // ==========================================================================
++    // MemoryReclaimPolicy — 对应 PluginManager.onTrimMemory（:697-712）
++    // ==========================================================================
++
++    @Test
++    fun `reclaimsVisiblePlugin matches the original non-monotonic condition`() {
++        // 对应 :701 `val forceAll = level >= 20 || level == 15`
++        // 这个条件**不是单调的**，必须逐档断言而不是只测边界
++        val L = MemoryReclaimPolicy.TrimLevel
++        assertFalse(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.RUNNING_MODERATE)) // 5
++        assertFalse(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.RUNNING_LOW))      // 10
++        assertTrue(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.RUNNING_CRITICAL))  // 15 ← 特例
++        assertFalse(MemoryReclaimPolicy.reclaimsVisiblePlugin(16))                 // 16 不触发
++        assertTrue(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.UI_HIDDEN))         // 20
++        assertTrue(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.BACKGROUND))        // 40
++        assertTrue(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.MODERATE))          // 60
++        assertTrue(MemoryReclaimPolicy.reclaimsVisiblePlugin(L.COMPLETE))          // 80
++    }
++
++    @Test
++    fun `only ACTIVE plugins are reclaimable`() {
++        // 对应 :706 `if (record.stopping || record.state != PluginState.ACTIVE) false`
++        for (s in PluginState.entries) {
++            val r = MemoryReclaimPolicy.shouldDeactivate(
++                state = s,
++                isStopping = false,
++                isCurrentlyVisible = false,
++                level = MemoryReclaimPolicy.TrimLevel.COMPLETE,
++            )
++            assertEquals("只有 ACTIVE 可被内存回收（state=$s）", s == PluginState.ACTIVE, r)
++        }
++    }
++
++    @Test
++    fun `stopping plugins are skipped regardless of level`() {
++        // 对应 :705 的注释「must not wait behind a non-cooperative stop」
++        for (level in listOf(5, 10, 15, 20, 40, 60, 80)) {
++            assertFalse(
++                "停止在途的插件不得参与回收（level=$level）",
++                MemoryReclaimPolicy.shouldDeactivate(
++                    state = PluginState.ACTIVE,
++                    isStopping = true,
++                    isCurrentlyVisible = false,
++                    level = level,
++                ),
++            )
++        }
++    }
++
++    @Test
++    fun `visible plugin survives light pressure but not critical or hidden`() {
++        // 对应 :710 `forceAll || id != currentlyVisiblePluginId`
++        fun visible(level: Int) = MemoryReclaimPolicy.shouldDeactivate(
++            state = PluginState.ACTIVE,
++            isStopping = false,
++            isCurrentlyVisible = true,
++            level = level,
++        )
++        assertFalse("轻度压力下当前可见插件应当保留", visible(10))
++        assertTrue("RUNNING_CRITICAL 连可见插件一起回收", visible(15))
++        assertTrue("UI 不可见后全部回收", visible(20))
++        assertTrue(visible(80))
++    }
++
++    @Test
++    fun `invisible active plugin is reclaimed at every level`() {
++        for (level in listOf(5, 10, 15, 20, 40, 60, 80)) {
++            assertTrue(
++                "非可见的活跃插件在任何压力等级都应被回收（level=$level）",
++                MemoryReclaimPolicy.shouldDeactivate(
++                    state = PluginState.ACTIVE,
++                    isStopping = false,
++                    isCurrentlyVisible = false,
++                    level = level,
++                ),
++            )
++        }
++    }
++
++    @Test
++    fun `decision table is exhaustive over state times visibility times level`() {
++        // 7 状态 × 可见性 × 停止中 × 7 个等级，确保没有组合会抛异常
++        var count = 0
++        for (s in PluginState.entries) {
++            for (visible in listOf(true, false)) {
++                for (stopping in listOf(true, false)) {
++                    for (level in listOf(5, 10, 15, 20, 40, 60, 80)) {
++                        MemoryReclaimPolicy.shouldDeactivate(s, stopping, visible, level)
++                        count++
++                    }
++                }
++            }
++        }
++        assertEquals(PluginState.entries.size * 2 * 2 * 7, count)
++    }
++}
+-- 
+2.39.5
+

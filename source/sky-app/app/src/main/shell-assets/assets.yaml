@@ -1,0 +1,28 @@
+# ==============================================================================
+# PLAN.md D-02 & 7.5 — Shell Frontend Bundled Asset License & Provenance Registry
+# Every file under `app/src/main/shell-assets/` MUST be declared here;
+# `verifyAndStage<Variant>ShellAssets` fails the build if any file is missing or stale.
+# ==============================================================================
+schema_version: 1
+files:
+  - path: "planetarium/index.html"
+    source: "First-party National Planetarium Deep Sky Ticket shell markup"
+    license: "Proprietary-FirstParty"
+  - path: "planetarium/styles.css"
+    source: "First-party Planetarium shell stylesheet & stellar magnitude token library"
+    license: "Proprietary-FirstParty"
+  - path: "planetarium/app.js"
+    source: "First-party Starfield, FrostObservation, StubDrawer, and GlassSheet engine"
+    license: "Proprietary-FirstParty"
+  - path: "planetarium/bridge/host-bridge.js"
+    source: "First-party Android local WebViewAssetLoader narrow host bridge & M0 probe view"
+    license: "Proprietary-FirstParty"
+  - path: "planetarium/fonts/AstralTicket.woff"
+    source: "First-party generated ticket micro-label font (Astral Ticket WOFF)"
+    license: "OFL-1.1-Compatible-FirstParty"
+  - path: "planetarium/subticket-template/subticket-template.css"
+    source: "First-party Sub-Ticket dark card-stock & blind-perforation template styles"
+    license: "Proprietary-FirstParty"
+  - path: "planetarium/subticket-template/subticket-template.js"
+    source: "First-party Sub-Ticket horizontal swipe & page registry component"
+    license: "Proprietary-FirstParty"

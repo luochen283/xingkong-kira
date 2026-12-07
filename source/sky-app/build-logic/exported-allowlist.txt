@@ -1,0 +1,12 @@
+# ==============================================================================
+# PLAN.md 5.4 & 10 — 合并后 AndroidManifest 允许 exported="true" 的组件白名单
+#
+# 格式说明：
+# 1. 启动 Activity：`全限定类名`
+# 2. 依赖库自带导出组件（必须受系统级或 signature 级权限保护，且须经用户批准）：
+#    `全限定类名|必需的 android:permission`
+# ==============================================================================
+dev.planetarium.sky.MainActivity
+androidx.profileinstaller.ProfileInstallReceiver|android.permission.DUMP
+androidx.work.impl.background.systemjob.SystemJobService|android.permission.BIND_JOB_SERVICE
+androidx.work.impl.diagnostics.DiagnosticsReceiver|android.permission.DUMP

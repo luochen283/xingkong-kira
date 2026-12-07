@@ -1,0 +1,1 @@
+Current working-tree source snapshot, including uncommitted main-ticket changes. No .git history, build caches or APK. Prior handoff archive in Drive contains git history. See sky-app/docs/HANDOFF.md.

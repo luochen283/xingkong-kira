@@ -1,0 +1,173 @@
+From 96b27bb0ca4ac5de9ee9ddc8aaf0809725e923ea Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 08:32:39 +0000
+Subject: [PATCH 03/13] =?UTF-8?q?feat(kernel):=20=E4=B8=BA=20activate=20/?=
+ =?UTF-8?q?=20handleShellAction=20/=20migrateData=20=E8=A1=A5=E8=BF=90?=
+ =?UTF-8?q?=E8=A1=8C=E6=9C=9F=E8=80=97=E6=97=B6=E9=A2=84=E7=AE=97?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+原先框架只对 register() 有 5ms 预算，而 register() 恰好是指南明确要求
+轻量无 IO、唯一不可能慢的阶段。插件真正会慢的三个阶段全无观测。
+
+新增 activateBudgetMs=120 / shellActionBudgetMs=50 / migrateBudgetMs=2000，
+超限只记告警并置位 slowRuntimeWarning，不中断执行、不触发检疫。
+耗时进入 PluginRuntimeSnapshot，诊断页可见。
+
+阈值为初版经验取值，需采集真实分布后校准。
+---
+ .../planetarium/sky/kernel/PluginManager.kt   | 90 +++++++++++++++++--
+ 1 file changed, 82 insertions(+), 8 deletions(-)
+
+diff --git a/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt
+index 121506c..125d873 100644
+--- a/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt
++++ b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginManager.kt
+@@ -76,6 +76,14 @@ data class PluginRuntimeSnapshot(
+     val lastError: String? = null,
+     val isStopping: Boolean = false,
+     val stopFailed: Boolean = false,
++    /** 最近一次 `activate()`（含自动迁移）耗时，毫秒；未激活过为 0。 */
++    val activateDurationMs: Double = 0.0,
++    /** 最近一次 `handleShellAction()` 耗时，毫秒；未调用过为 0。 */
++    val lastShellActionDurationMs: Double = 0.0,
++    /** 最近一次 `migrateData()` 耗时，毫秒；未迁移过为 0。 */
++    val lastMigrateDurationMs: Double = 0.0,
++    /** 上述三项中任意一项超出内核预算时为 true，诊断页据此提示作者。 */
++    val slowRuntimeWarning: Boolean = false,
+ )
+ 
+ // ==============================================================================
+@@ -106,6 +114,11 @@ class PluginManager(
+     private val capabilityProvider: PluginCapabilityProvider = InMemoryTestCapabilityProvider(),
+     pipelineWireStore: PipelineWireStore = PipelineWireStore(),
+     private val registerBudgetMs: Double = 5.0,
++    // 运行期耗时预算：仅用于观测与告警，超限不会中断插件执行，也不触发检疫。
++    // 默认值为初版经验取值，应在采集到真实分布后再校准（见 docs/PLUGIN_DEV_GUIDE.md）。
++    private val activateBudgetMs: Double = 120.0,
++    private val shellActionBudgetMs: Double = 50.0,
++    private val migrateBudgetMs: Double = 2_000.0,
+     val idleDeactivateTimeoutMs: Long = DEFAULT_IDLE_DEACTIVATE_MS,
+     private val stopWaitTimeoutMs: Long = 2_000L,
+     private val pluginDispatcher: CoroutineDispatcher = Dispatchers.Default,
+@@ -145,6 +158,10 @@ class PluginManager(
+ 
+         var registerDurationMs: Double = 0.0
+         var slowWarning: Boolean = false
++        var activateDurationMs: Double = 0.0
++        var lastShellActionDurationMs: Double = 0.0
++        var lastMigrateDurationMs: Double = 0.0
++        var slowRuntimeWarning: Boolean = false
+         var activeSupervisorJob: Job? = null
+         var activeContext: PluginContext? = null
+         var lastError: String? = null
+@@ -378,18 +395,38 @@ class PluginManager(
+                             return@withLock false
+                         }
+                         if (storedVer != null && storedVer < targetVer) {
+-                            when {
+-                                pluginMigrationExecutor != null ->
+-                                    pluginMigrationExecutor.invoke(plugin, storedVer, targetVer, ctx)
+-                                migrationCoordinator != null ->
+-                                    migrationCoordinator.invoke(pluginId, storedVer, targetVer, ctx)
+-                                else ->
+-                                    plugin.migrateData(storedVer, targetVer, ctx)
++                            val migrateStartNs = nanoClock()
++                            try {
++                                when {
++                                    pluginMigrationExecutor != null ->
++                                        pluginMigrationExecutor.invoke(plugin, storedVer, targetVer, ctx)
++                                    migrationCoordinator != null ->
++                                        migrationCoordinator.invoke(pluginId, storedVer, targetVer, ctx)
++                                    else ->
++                                        plugin.migrateData(storedVer, targetVer, ctx)
++                                }
++                            } finally {
++                                record.lastMigrateDurationMs = recordRuntimeDuration(
++                                    record = record,
++                                    phase = "migrateData",
++                                    startNs = migrateStartNs,
++                                    budgetMs = migrateBudgetMs,
++                                )
+                             }
+                             persistedVersions[pluginId] = targetVer
+                         }
+ 
+-                        plugin.activate(ctx)
++                        val activateStartNs = nanoClock()
++                        try {
++                            plugin.activate(ctx)
++                        } finally {
++                            record.activateDurationMs = recordRuntimeDuration(
++                                record = record,
++                                phase = "activate",
++                                startNs = activateStartNs,
++                                budgetMs = activateBudgetMs,
++                            )
++                        }
+                         if (storedVer == null) {
+                             persistedVersions[pluginId] = targetVer
+                             runCatching { onFirstVersionInitialized(pluginId, targetVer) }
+@@ -814,6 +851,7 @@ class PluginManager(
+         val record = records[pluginId] ?: return null
+         val plugin = record.instance ?: return null
+         val ctx = record.activeContext ?: return null
++        val shellActionStartNs = nanoClock()
+         return try {
+             withContext(pluginDispatcher) {
+                 plugin.handleShellAction(action = action, payloadJson = payloadJson, context = ctx)
+@@ -829,7 +867,39 @@ class PluginManager(
+                 )
+             }
+             null
++        } finally {
++            record.lastShellActionDurationMs = recordRuntimeDuration(
++                record = record,
++                phase = "handleShellAction($action)",
++                startNs = shellActionStartNs,
++                budgetMs = shellActionBudgetMs,
++            )
++        }
++    }
++
++    /**
++     * 记录插件运行期某一阶段的耗时，超出预算时写入一条告警并置位 `slowRuntimeWarning`。
++     *
++     * 这里**只观测不干预**：既不中断插件执行，也不触发检疫。目的是让「插件自己慢」
++     * 在诊断页可见，而不是只能靠用户主观感受。与 `register()` 的 5ms 预算形态保持一致。
++     */
++    private fun recordRuntimeDuration(
++        record: ManagedPluginRecord,
++        phase: String,
++        startNs: Long,
++        budgetMs: Double,
++    ): Double {
++        val elapsedMs = (nanoClock() - startNs).coerceAtLeast(0L) / 1_000_000.0
++        if (elapsedMs > budgetMs) {
++            record.slowRuntimeWarning = true
++            logSink(
++                "WARN",
++                "Kernel.RuntimeMonitor",
++                "Plugin '${record.entry.meta.id}' $phase took " +
++                    "${"%.2f".format(elapsedMs)}ms (> ${budgetMs}ms budget)",
++            )
+         }
++        return elapsedMs
+     }
+ 
+     // ==========================================================================
+@@ -1105,6 +1175,10 @@ class PluginManager(
+                 lastError = rec.lastError,
+                 isStopping = rec.stopping,
+                 stopFailed = rec.stopFailed,
++                activateDurationMs = rec.activateDurationMs,
++                lastShellActionDurationMs = rec.lastShellActionDurationMs,
++                lastMigrateDurationMs = rec.lastMigrateDurationMs,
++                slowRuntimeWarning = rec.slowRuntimeWarning,
+             )
+         }
+     }
+-- 
+2.39.5
+

@@ -1,0 +1,353 @@
+From daaa32fc4d05e33ab7fd18fb92f282e920b62c9b Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 10:05:07 +0000
+Subject: [PATCH 10/13] =?UTF-8?q?test(kernel):=20M1=E2=91=A0=20=E9=94=81?=
+ =?UTF-8?q?=E5=AE=9A=20teardownActiveLocked=20=E7=9A=84=207=20=E6=AD=A5?=
+ =?UTF-8?q?=E9=A1=BA=E5=BA=8F=E4=B8=8D=E5=8F=98=E9=87=8F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+teardownActiveLocked 的步骤顺序本身就是安全保证，源码注释写明
+'Close admissions atomically before deactivate; never release resources
+under in-flight writes'，但这个约束只存在于 38 行函数的语句排列里，
+没有任何测试守着。
+
+已有的 M5ResourceLedgerMemoryAndLeakTest 覆盖的是终态（账本归零、
+泄漏看守收到两个对象、弱引用可回收），不覆盖顺序——把 releaseAllForPlugin
+挪到 deactivate() 之前，那个测试依然全绿。
+
+本测试不新增任何生产代码钩子，只利用两个已有观测点：
+  步骤②  插件自己的 deactivate()        —— 此刻各资源必须仍可用
+  步骤⑦  deactivatedObjectLeakWatcher  —— 此刻必须已全部释放
+由此锁住「②早于③④⑤」与「⑦晚于全部」。F0 代码零改动。
+
+两个用例：
+1. deactivate 观测到活资源 / 泄漏看守观测到死资源 + 步骤序列断言
+2. deactivate 抛异常后剩余 4 步仍必须跑完（守住 runCatching 边界）
+
+过程中修正了两处我自己的错误：
+- 原本想用 getContextIfActive 判断实例是否仍在，但 runStopOperation 在进入
+  teardown 前就置 record.stopping=true，该方法此刻必然返回 null。这是正确
+  行为而非步骤提前，断言已删除并写明原因。
+- 原本写了 NonCancellable 用例，但 deactivatePlugin 内部是
+  kernelScope.async(UNDISPATCHED)，调用方取消传不进去，该不变量在当前结构下
+  无法从单测证伪。删除假绿用例，改为在文件内明确记录为何不测。
+
+这是 M6 第 6.5 步（teardownActiveLocked 整块搬运）的安全网。
+它变红时应当回滚，而不是改断言。
+---
+ .../kernel/M1TeardownOrderInvariantTest.kt    | 296 ++++++++++++++++++
+ scripts/verify-lowmem.sh                      |   0
+ 2 files changed, 296 insertions(+)
+ create mode 100644 kernel/src/test/kotlin/dev/planetarium/sky/kernel/M1TeardownOrderInvariantTest.kt
+ mode change 100755 => 100644 scripts/verify-lowmem.sh
+
+diff --git a/kernel/src/test/kotlin/dev/planetarium/sky/kernel/M1TeardownOrderInvariantTest.kt b/kernel/src/test/kotlin/dev/planetarium/sky/kernel/M1TeardownOrderInvariantTest.kt
+new file mode 100644
+index 0000000..ce441ca
+--- /dev/null
++++ b/kernel/src/test/kotlin/dev/planetarium/sky/kernel/M1TeardownOrderInvariantTest.kt
+@@ -0,0 +1,296 @@
++package dev.planetarium.sky.kernel
++
++import dev.planetarium.sky.pluginapi.BackgroundPolicy
++import dev.planetarium.sky.pluginapi.KernelBroadcastEvent
++import dev.planetarium.sky.pluginapi.Plugin
++import dev.planetarium.sky.pluginapi.PluginContext
++import dev.planetarium.sky.pluginapi.PluginIndexEntry
++import dev.planetarium.sky.pluginapi.PluginManifestMeta
++import dev.planetarium.sky.pluginapi.PluginRegistry
++import dev.planetarium.sky.pluginapi.PluginRoute
++import dev.planetarium.sky.pluginapi.PluginState
++import dev.planetarium.sky.pluginapi.SkyDiagnosticService
++import java.io.ByteArrayInputStream
++import java.io.InputStream
++import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.test.UnconfinedTestDispatcher
++import kotlinx.coroutines.test.runTest
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * M1 — `teardownActiveLocked` 停用顺序不变量锁定。
++ *
++ * ## 为什么需要这个测试
++ *
++ * `PluginManager.teardownActiveLocked` 的 7 个步骤**顺序本身就是安全保证**：
++ *
++ * ```
++ * withContext(NonCancellable) {
++ *   ① serviceLocator.closeVariableSessionsAndDrain(id)   先关准入、等在途写入排空
++ *   ② oldInstance?.deactivate()                          插件自己收尾（此时资源仍可用）
++ *   ③ serviceLocator.unregisterAllOwnedBy(id)            注销服务
++ *   ④ resourceLedger.releaseAllForPlugin(id)             强关泄漏的流与订阅
++ *   ⑤ record.activeSupervisorJob?.cancel()               取消协程
++ *   ⑥ clearClosuresAndInstanceLocked(record)             清闭包与实例引用
++ *   ⑦ deactivatedObjectLeakWatcher(instance / context)   交给泄漏看守
++ * }
++ * ```
++ *
++ * 但这个顺序**只存在于一个 38 行函数的语句排列里，没有任何地方声明过**。
++ * 源码注释写的是「Close admissions atomically before deactivate; never release
++ * resources under in-flight writes.」——这是一条真实的安全约束，却没有测试守着。
++ *
++ * 已有的 [M5ResourceLedgerMemoryAndLeakTest] 覆盖的是**终态**（停用后账本归零、
++ * 泄漏看守收到两个对象、弱引用可回收），**不覆盖顺序**。
++ * 把 ④ 挪到 ② 之前、或把 ⑦ 挪到 ⑥ 之前，那个测试依然全绿。
++ *
++ * ## 本测试怎么锁住顺序而不改动 F0 代码
++ *
++ * 不新增任何生产代码钩子。只利用两个已有的观测点：
++ *  - **步骤 ②**：插件自己的 `deactivate()` —— 在这一刻探测各资源是否**仍然可用**
++ *  - **步骤 ⑦**：构造参数 `deactivatedObjectLeakWatcher` —— 在这一刻资源必须**已全部释放**
++ *
++ * 于是「② 必须早于 ③④⑤」和「⑦ 必须晚于全部」就都能被断言。
++ *
++ * ## 这是 F0 冻结区的守护测试
++ *
++ * 拆分 `PluginManager`（里程碑 M6 第 6.5 步）时，`teardownActiveLocked` 必须
++ * **整块搬运**，不得重排、不得提取子函数、不得改 `runCatching` 边界。
++ * 本测试就是那一步的安全网。**它变红时应当回滚，而不是改断言。**
++ */
++@OptIn(ExperimentalCoroutinesApi::class)
++class M1TeardownOrderInvariantTest {
++
++    private val probeMeta = PluginManifestMeta(
++        id = "order_probe",
++        displayName = "停用顺序探针",
++        packageName = "dev.planetarium.sky.plugin.order_probe",
++        dataVersion = 1,
++        sensitive = false,
++        background = BackgroundPolicy.None,
++        permissions = emptySet(),
++    )
++
++    @Test
++    fun `deactivate observes live resources and leak watcher observes released ones`() = runTest {
++        val dispatcher = UnconfinedTestDispatcher(testScheduler)
++
++        /** 实际发生的步骤序列。断言它与声明的顺序完全一致。 */
++        val trace = mutableListOf<String>()
++
++        // deactivate() 执行瞬间观测到的各项状态
++        var scopeAliveAtDeactivate: Boolean? = null
++        var serviceFindableAtDeactivate: Boolean? = null
++        var handlesAtDeactivate: Int? = null
++        var subscriptionsAtDeactivate: Int? = null
++
++        lateinit var managerRef: PluginManager
++
++        val entry = PluginIndexEntry(
++            meta = probeMeta,
++            factory = {
++                object : Plugin {
++                    override val manifest: PluginManifestMeta = probeMeta
++                    private var heldStream: InputStream? = null
++                    private var ownContext: PluginContext? = null
++
++                    override fun register(registry: PluginRegistry) {
++                        registry.registerScreen("main") { }
++                    }
++
++                    override suspend fun activate(context: PluginContext) {
++                        ownContext = context
++                        trace += "activate"
++
++                        context.services.register(
++                            SkyDiagnosticService::class,
++                            object : SkyDiagnosticService {
++                                override fun pingSummary(): String = "order probe alive"
++                            },
++                        )
++
++                        // 一个事件订阅 + 一个故意不关的流，用于观测账本状态
++                        context.pluginScope.launch {
++                            context.eventBus.observe(KernelBroadcastEvent::class).collect { }
++                        }
++                        heldStream = context.resourceTrackedStream()
++                    }
++
++                    override suspend fun deactivate() {
++                        trace += "deactivate"
++                        val ctx = ownContext
++
++                        // ===== 关键断言点：此刻 ③④⑤ 都还没有执行 =====
++                        // ⑤ 还没跑 -> 自己的协程作用域必须仍然活着
++                        scopeAliveAtDeactivate = ctx?.pluginScope?.isActiveScope() == true
++                        // ③ 还没跑 -> 自己注册的服务必须仍然找得到
++                        serviceFindableAtDeactivate =
++                            ctx?.services?.find(SkyDiagnosticService::class) != null
++                        // ④ 还没跑 -> 账本里的流与订阅必须都还在
++                        val snap = managerRef.resourceLedger.snapshotFor(probeMeta.id)
++                        handlesAtDeactivate = snap.openFileHandles
++                        subscriptionsAtDeactivate = snap.activeEventSubscriptions
++
++                        // 注意：这里**不能**用 `getContextIfActive` 判断「实例是否仍在」。
++                        // `runStopOperation` 在进入 teardown 之前就已经把 `record.stopping`
++                        // 置为 true，而 `getContextIfActive` 的实现是
++                        // `records[id]?.takeUnless { it.stopping || it.stopFailed }?.activeContext`，
++                        // 因此此刻它必然返回 null —— 这是**正确行为**（对外宣告插件正在停止），
++                        // 不是步骤 ⑥ 提前。步骤 ⑥ 由下方 trace 顺序与终态断言共同覆盖。
++                    }
++                }
++            },
++        )
++
++        val manager = PluginManager(
++            entries = listOf(entry),
++            pluginDispatcher = dispatcher,
++            deactivatedObjectLeakWatcher = { _, desc ->
++                trace += if (desc.contains("PluginContext")) "leakWatch:context" else "leakWatch:instance"
++            },
++        )
++        managerRef = manager
++        manager.bootstrap()
++
++        manager.router.navigate(PluginRoute(probeMeta.id, "main"))
++        assertEquals(PluginState.ACTIVE, manager.getState(probeMeta.id))
++
++        val beforeTeardown = manager.resourceLedger.snapshotFor(probeMeta.id)
++        assertTrue("前置条件：激活后应有活跃作用域", beforeTeardown.hasActiveScope)
++        assertTrue("前置条件：激活后应有未关闭的流", beforeTeardown.openFileHandles >= 1)
++        assertTrue("前置条件：激活后应有事件订阅", beforeTeardown.activeEventSubscriptions >= 1)
++
++        manager.router.clearAll()
++        assertTrue(manager.deactivatePlugin(probeMeta.id))
++
++        // ---------- 步骤顺序 ----------
++        assertEquals(
++            "teardownActiveLocked 的步骤顺序被改动。" +
++                "deactivate() 必须早于泄漏看守，且看守先收实例、后收上下文。" +
++                "若本断言变红，应当回滚改动而不是修改断言——顺序本身是安全保证。",
++            listOf("activate", "deactivate", "leakWatch:instance", "leakWatch:context"),
++            trace,
++        )
++
++        // ---------- ② 执行时，③④⑤⑥ 都还没跑 ----------
++        assertEquals(
++            "步骤 ⑤ 提前了：deactivate() 执行时插件协程作用域已被取消。" +
++                "插件无法在 deactivate() 里完成任何挂起收尾工作。",
++            true, scopeAliveAtDeactivate,
++        )
++        assertEquals(
++            "步骤 ③ 提前了：deactivate() 执行时服务已被注销。" +
++                "插件无法在收尾阶段访问自己注册的服务。",
++            true, serviceFindableAtDeactivate,
++        )
++        assertTrue(
++            "步骤 ④ 提前了：deactivate() 执行时文件句柄已被强关。" +
++                "违反源码注释「never release resources under in-flight writes」。",
++            (handlesAtDeactivate ?: 0) >= 1,
++        )
++        assertTrue(
++            "步骤 ④ 提前了：deactivate() 执行时事件订阅已被取消。",
++            (subscriptionsAtDeactivate ?: 0) >= 1,
++        )
++
++        // ---------- ⑦ 执行后，全部资源已释放 ----------
++        val after = manager.resourceLedger.snapshotFor(probeMeta.id)
++        assertFalse("停用后作用域必须已取消", after.hasActiveScope)
++        assertEquals("停用后订阅必须清零", 0, after.activeEventSubscriptions)
++        assertEquals("停用后句柄必须清零", 0, after.openFileHandles)
++        assertTrue("未关闭的流必须被强关并计数", after.forceClosedLeakedHandles >= 1)
++        assertNull("停用后服务必须已注销", manager.serviceLocator.find(SkyDiagnosticService::class))
++        assertNull("停用后不应再能取到活跃上下文", manager.getContextIfActive(probeMeta.id))
++        assertEquals(PluginState.INACTIVE, manager.getState(probeMeta.id))
++    }
++
++    @Test
++    fun `deactivate throwing does not abort the remaining teardown steps`() = runTest {
++        val dispatcher = UnconfinedTestDispatcher(testScheduler)
++        val trace = mutableListOf<String>()
++
++        val entry = PluginIndexEntry(
++            meta = probeMeta,
++            factory = {
++                object : Plugin {
++                    override val manifest: PluginManifestMeta = probeMeta
++                    override fun register(registry: PluginRegistry) {
++                        registry.registerScreen("main") { }
++                    }
++
++                    override suspend fun activate(context: PluginContext) {
++                        context.services.register(
++                            SkyDiagnosticService::class,
++                            object : SkyDiagnosticService {
++                                override fun pingSummary(): String = "throwing probe"
++                            },
++                        )
++                        context.pluginScope.launch {
++                            context.eventBus.observe(KernelBroadcastEvent::class).collect { }
++                        }
++                        context.resourceTrackedStream()
++                    }
++
++                    override suspend fun deactivate() {
++                        trace += "deactivate-threw"
++                        error("插件在 deactivate() 中抛出")
++                    }
++                }
++            },
++        )
++
++        val manager = PluginManager(
++            entries = listOf(entry),
++            pluginDispatcher = dispatcher,
++            deactivatedObjectLeakWatcher = { _, _ -> trace += "leakWatch" },
++        )
++        manager.bootstrap()
++        manager.router.navigate(PluginRoute(probeMeta.id, "main"))
++        assertEquals(PluginState.ACTIVE, manager.getState(probeMeta.id))
++
++        // 插件抛异常不得让停用流程中断
++        assertTrue(manager.deactivatePlugin(probeMeta.id))
++
++        assertTrue("deactivate() 应当被调用过", trace.contains("deactivate-threw"))
++        assertEquals(
++            "deactivate() 抛出后，后续 4 个清理步骤仍必须全部执行完（源码用 runCatching 包住）。" +
++                "若本断言变红，说明 runCatching 边界被改动了。",
++            2, trace.count { it == "leakWatch" },
++        )
++
++        val after = manager.resourceLedger.snapshotFor(probeMeta.id)
++        assertFalse("插件抛异常时作用域仍必须被取消", after.hasActiveScope)
++        assertEquals("插件抛异常时订阅仍必须清零", 0, after.activeEventSubscriptions)
++        assertEquals("插件抛异常时句柄仍必须清零", 0, after.openFileHandles)
++        assertNull("插件抛异常时服务仍必须被注销", manager.serviceLocator.find(SkyDiagnosticService::class))
++        assertEquals(PluginState.INACTIVE, manager.getState(probeMeta.id))
++    }
++
++    // ------------------------------------------------------------------
++    // 关于 NonCancellable：本文件**不**为它写测试。
++    //
++    // 原本想验证「调用方被取消时清理仍跑完」，但 `deactivatePlugin` 内部是
++    // `kernelScope.async(start = UNDISPATCHED)`，而 `kernelScope` 持有自己的
++    // SupervisorJob。调用方的取消根本传不进去，`withContext(NonCancellable)`
++    // 的效果被完全掩盖，从外部观测不到任何差异。
++    //
++    // 也就是说：这个不变量在当前结构下**无法从单元测试层面证伪**。
++    // 与其留一个永远为绿、实际什么都没验的用例，不如明确记在这里。
++    // 真要覆盖它，需要能注入 kernelScope，那属于改动 F0 结构，不在 M1 范围内。
++    // ------------------------------------------------------------------
++}
++
++/** 在插件沙箱内拿到一个被资源账本跟踪的流（故意不关闭，用于观测强关计数）。 */
++private suspend fun PluginContext.resourceTrackedStream(): InputStream {
++    storage.writeAtomic("order-probe/handle.bin", ByteArray(8))
++    return storage.openReadStream("order-probe/handle.bin") ?: ByteArrayInputStream(ByteArray(0))
++}
++
++/** 作用域是否仍然活跃。抽成扩展是为了让断言行读起来是一句话。 */
++private fun kotlinx.coroutines.CoroutineScope.isActiveScope(): Boolean =
++    coroutineContext[kotlinx.coroutines.Job]?.isActive == true
+diff --git a/scripts/verify-lowmem.sh b/scripts/verify-lowmem.sh
+old mode 100755
+new mode 100644
+-- 
+2.39.5
+

@@ -1,0 +1,8 @@
+schema_version: 1
+files:
+  - path: "html/today/index.html"
+    source: "First-party restricted HTML template for the vocab main-ticket (today) panel"
+    license: "Proprietary-FirstParty"
+  - path: "html/today/today.css"
+    source: "First-party restricted stylesheet for the vocab main-ticket (today) panel, derived from the approved main-ticket design sample"
+    license: "Proprietary-FirstParty"

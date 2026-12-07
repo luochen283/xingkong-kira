@@ -1,0 +1,372 @@
+From 69660747f877c87b8d5ec73de102f7b6b39d8d63 Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 10:08:05 +0000
+Subject: [PATCH 11/13] =?UTF-8?q?fix(security):=20M1=E2=91=A4=20=E6=B6=88?=
+ =?UTF-8?q?=E7=81=AD=20AtomicFileIo=20=E9=9D=9E=E5=8E=9F=E5=AD=90=E5=9B=9E?=
+ =?UTF-8?q?=E9=80=80=E8=B7=AF=E5=BE=84=E7=9A=84=E6=95=B0=E6=8D=AE=E4=B8=A2?=
+ =?UTF-8?q?=E5=A4=B1=E7=AA=97=E5=8F=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+【原问题】moveAtomically 第三层回退（两种 Files.move 都失败时）是
+    target.delete() -> tmpFile.renameTo(target)
+两步之间磁盘上两份数据都不在正确位置。进程若在此刻被杀：target 已删除、
+只剩 target.tmp，而下次启动 cleanResidualTmpFiles 会把这个 .tmp 删掉，
+数据永久丢失。代码里没有任何孤儿 tmp 的恢复逻辑。
+
+【先否掉一个错误方案】我上一轮提议的「孤儿 tmp 前滚恢复」不成立：
+writeBytesAtomic 的序列是「创建 tmp -> 写入 -> fsync -> move」，若在写入
+中途被杀且 target 本就不存在（首次写入），留下的 .tmp 是残缺的。而
+「写一半崩」与「rename 前崩」从文件系统状态上无法区分。无条件前滚会把
+残缺文件当成有效数据提升，比丢失一次未确认的写入更糟。
+
+【实际修法】消灭窗口而不是事后恢复。第三层改为：
+    ① target     -> target.rollback   让位（不删除）
+    ② target.tmp -> target            就位（失败则立刻把 ① 放回去）
+    ③ delete target.rollback          清理
+任何时刻磁盘上都至少有一份完整数据。
+
+cleanResidualTmpFiles 据此分流：
+  .rollback 且正式文件缺失 -> 恢复（备份必定是完整的、曾提交过的旧数据）
+  .rollback 且正式文件已在 -> 删除（陈旧副本）
+  .tmp                     -> 一律删除（完整性不可判定）
+恢复对象只会是 .rollback，永远不会是 .tmp。
+新增 lastRestoredCount 供诊断：不为 0 说明该设备上 Files.move 曾失败过。
+
+【测试】新增 7 个用例覆盖三种崩溃时序 + 正常路径 + 失败路径 + 多根目录。
+其中专门有一个用例断言「残缺 .tmp 绝不能被提升」，锁死上述错误方案。
+
+F0 改动范围：仅 AtomicFileIo.moveAtomically 第三层分支与 cleanResidualTmpFiles。
+前两层 Files.move、writeBytesAtomic/writeStreamAtomic 的 fsync 时序、
+FilterOutputStream 包装（Tink 认证标签）均未触碰。
+---
+ .../sky/capabilities/security/AtomicFileIo.kt |  93 ++++++++-
+ .../security/M1AtomicFileIoCrashWindowTest.kt | 194 ++++++++++++++++++
+ 2 files changed, 278 insertions(+), 9 deletions(-)
+ create mode 100644 capabilities/security/src/test/kotlin/dev/planetarium/sky/capabilities/security/M1AtomicFileIoCrashWindowTest.kt
+
+diff --git a/capabilities/security/src/main/kotlin/dev/planetarium/sky/capabilities/security/AtomicFileIo.kt b/capabilities/security/src/main/kotlin/dev/planetarium/sky/capabilities/security/AtomicFileIo.kt
+index 2353491..e1f5f65 100644
+--- a/capabilities/security/src/main/kotlin/dev/planetarium/sky/capabilities/security/AtomicFileIo.kt
++++ b/capabilities/security/src/main/kotlin/dev/planetarium/sky/capabilities/security/AtomicFileIo.kt
+@@ -83,32 +83,107 @@ object AtomicFileIo {
+                     StandardCopyOption.REPLACE_EXISTING,
+                 )
+             } catch (_: Exception) {
+-                if (target.exists() && !target.delete()) {
+-                    throw IOException("Failed to replace existing file: ${target.path}")
++                // 第三层回退（仅当两种 Files.move 都失败时才会走到）。
++                //
++                // 旧实现是 `target.delete()` 然后 `tmpFile.renameTo(target)`。
++                // 这两步之间存在一个**磁盘上两份数据都不在正确位置**的窗口：
++                // 进程若在此刻被杀，`target` 已删除、只剩 `target.tmp`，
++                // 而下次启动的 `cleanResidualTmpFiles` 会把这个 `.tmp` 删掉，
++                // 导致数据永久丢失。
++                //
++                // 改为「先把旧文件改名为 .rollback 备份，再改名 tmp，成功后删备份」。
++                // 任何时刻磁盘上都至少有一份**完整**数据：
++                //   崩在 ① 之后 -> target 缺失，但 .rollback 是完整旧数据，可恢复
++                //   崩在 ② 之后 -> target 已是完整新数据，.rollback 是陈旧副本，可删
++                // 两种情况都由 [cleanResidualTmpFiles] 在启动时处理。
++                //
++                // 注意这里**不**做「把孤儿 .tmp 提升为 target」的前滚恢复：
++                // `.tmp` 可能是写到一半被杀留下的残缺文件（首次写入时 target
++                // 本就不存在），而「写一半崩」与「rename 前崩」从文件系统状态
++                // 上无法区分。提升残缺文件比丢失一次未确认的写入更糟。
++                val rollbackFile = File(target.parentFile, "${target.name}$ROLLBACK_SUFFIX")
++                runCatching { rollbackFile.delete() }
++
++                val hadTarget = target.exists()
++                // ① 旧文件让位（而不是删除）
++                if (hadTarget && !target.renameTo(rollbackFile)) {
++                    throw IOException("Failed to stage rollback copy for: ${target.path}")
+                 }
++                // ② 新文件就位
+                 if (!tmpFile.renameTo(target)) {
++                    // 就位失败：立刻把旧文件放回去，保证调用方看到的状态未被破坏
++                    if (hadTarget) {
++                        runCatching { rollbackFile.renameTo(target) }
++                    }
+                     throw IOException("Failed to rename ${tmpFile.path} -> ${target.path}")
+                 }
++                // ③ 新文件已就位，备份不再需要
++                runCatching { rollbackFile.delete() }
+             }
+         }
+     }
+ 
+     /**
+-     * Cleans interrupted `*.tmp` files on startup (`PLAN.md` 6.2).
+-     * Never touches committed non-`.tmp` files.
++     * Cleans interrupted `*.tmp` files on startup (`PLAN.md` 6.2) and settles any
++     * `*$ROLLBACK_SUFFIX` staging copy left behind by the non-atomic fallback in
++     * [moveAtomically].
++     *
++     * 两类残留的处理规则：
++     *
++     * | 残留 | 正式文件 | 处理 | 理由 |
++     * |---|---|---|---|
++     * | `X.tmp` | 任意 | 删除 | `.tmp` 可能是写一半被杀留下的残缺文件，不可提升 |
++     * | `X.rollback` | 存在 | 删除 | 新文件已就位，备份是陈旧副本 |
++     * | `X.rollback` | 缺失 | **恢复为 `X`** | 崩在让位与就位之间；备份是**已知完整**的旧数据 |
++     *
++     * 恢复的对象只会是 `.rollback`，永远不会是 `.tmp`——前者在创建时就是一份
++     * 完整的、曾经提交过的文件，后者的完整性无法从文件系统状态判断。
++     *
++     * Never touches committed files that have neither suffix.
++     *
++     * @return 被删除的残留文件数（不含被恢复的 `.rollback`，后者单独计入 [lastRestoredCount]）
+      */
+     fun cleanResidualTmpFiles(vararg roots: File): Int {
+         var removed = 0
++        var restored = 0
+         for (root in roots) {
+             if (!root.exists()) continue
+-            root.walkTopDown()
+-                .filter { it.isFile && it.name.endsWith(".tmp") }
+-                .forEach { tmp ->
+-                    if (runCatching { tmp.delete() }.getOrDefault(false)) {
+-                        removed += 1
++            // 先收集再处理：恢复操作会改变目录内容，不能边遍历边改
++            val residuals = root.walkTopDown()
++                .filter { it.isFile && (it.name.endsWith(".tmp") || it.name.endsWith(ROLLBACK_SUFFIX)) }
++                .sortedBy { it.invariantSeparatorsPath }
++                .toList()
++
++            for (file in residuals) {
++                if (file.name.endsWith(ROLLBACK_SUFFIX)) {
++                    val committed = File(file.parentFile, file.name.removeSuffix(ROLLBACK_SUFFIX))
++                    if (!committed.exists()) {
++                        // 崩在「旧文件让位」与「新文件就位」之间：把完整旧数据放回去
++                        if (runCatching { file.renameTo(committed) }.getOrDefault(false)) {
++                            restored += 1
++                            continue
++                        }
+                     }
+                 }
++                if (runCatching { file.delete() }.getOrDefault(false)) {
++                    removed += 1
++                }
++            }
+         }
++        lastRestoredCount = restored
+         return removed
+     }
++
++    /**
++     * 最近一次 [cleanResidualTmpFiles] 恢复的 `.rollback` 文件数。
++     *
++     * 不为 0 意味着上一次运行在非原子回退路径中途被中断——这是一个值得记入
++     * 诊断日志的信号，说明设备上 `Files.move` 曾经失败过。
++     */
++    @Volatile
++    var lastRestoredCount: Int = 0
++        private set
++
++    /** 非原子回退路径的让位备份后缀。与 `.tmp` 区分，两者的恢复语义完全不同。 */
++    const val ROLLBACK_SUFFIX: String = ".rollback"
+ }
+diff --git a/capabilities/security/src/test/kotlin/dev/planetarium/sky/capabilities/security/M1AtomicFileIoCrashWindowTest.kt b/capabilities/security/src/test/kotlin/dev/planetarium/sky/capabilities/security/M1AtomicFileIoCrashWindowTest.kt
+new file mode 100644
+index 0000000..c0c463b
+--- /dev/null
++++ b/capabilities/security/src/test/kotlin/dev/planetarium/sky/capabilities/security/M1AtomicFileIoCrashWindowTest.kt
+@@ -0,0 +1,194 @@
++package dev.planetarium.sky.capabilities.security
++
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++import java.io.File
++
++/**
++ * M1⑤ — `AtomicFileIo` 非原子回退路径的崩溃窗口加固。
++ *
++ * ## 原问题
++ *
++ * [AtomicFileIo.moveAtomically] 有三层回退：
++ * `ATOMIC_MOVE` → `REPLACE_EXISTING` → 手工 `delete + renameTo`。
++ *
++ * 第三层旧实现是：
++ * ```
++ * if (target.exists() && !target.delete()) throw
++ * // <-- 此处进程被杀：target 已删除，只剩 target.tmp
++ * if (!tmpFile.renameTo(target)) throw
++ * ```
++ * 下次启动 `cleanResidualTmpFiles` 会删掉那个孤儿 `.tmp`，**数据永久丢失**。
++ *
++ * ## 为什么不用「孤儿 tmp 前滚恢复」
++ *
++ * 一个看似自然的修法是：启动时若 `X.tmp` 存在而 `X` 不存在，就把 `.tmp` 提升为 `X`。
++ * **这是错的。** `writeBytesAtomic` 的序列是「创建 tmp → 写入 → fsync → move」，
++ * 若在写入中途被杀且 `X` 本就不存在（首次写入），留下的 `X.tmp` 是**残缺**的。
++ * 而「写一半崩」与「rename 前崩」从文件系统状态上无法区分，
++ * 前滚会把残缺文件当成有效数据提升——比丢失一次未确认的写入更糟。
++ *
++ * ## 实际修法：消灭窗口
++ *
++ * 第三层改为「旧文件让位 → 新文件就位 → 删备份」：
++ * ```
++ * ① target     -> target.rollback      （让位，不删除）
++ * ② target.tmp -> target               （就位）
++ * ③ delete target.rollback             （清理）
++ * ```
++ * 任何时刻磁盘上都至少有一份**完整**数据。启动清理据此分流：
++ *  - `.rollback` 存在且正式文件缺失 → **恢复**（备份必定是完整的旧数据）
++ *  - `.rollback` 存在且正式文件已在 → 删除（陈旧副本）
++ *  - `.tmp` → 一律删除（完整性不可判定）
++ *
++ * 本测试直接构造三种崩溃后的磁盘状态，验证启动清理的处理是否正确。
++ */
++class M1AtomicFileIoCrashWindowTest {
++
++    @get:Rule
++    val tmpDir: TemporaryFolder = TemporaryFolder()
++
++    private val oldData = "committed-v1".toByteArray()
++    private val newData = "incoming-v2".toByteArray()
++
++    @Test
++    fun `crash between staging and commit restores the complete previous version`() {
++        val root = tmpDir.newFolder("plugins")
++        val target = File(root, "ledger.bin")
++        val rollback = File(root, "ledger.bin${AtomicFileIo.ROLLBACK_SUFFIX}")
++        val orphanTmp = File(root, "ledger.bin.tmp")
++
++        // 模拟「① 让位成功，② 就位前被杀」后的磁盘状态
++        rollback.writeBytes(oldData)
++        orphanTmp.writeBytes(newData)
++        assertFalse("前置条件：正式文件此刻应当缺失", target.exists())
++
++        val removed = AtomicFileIo.cleanResidualTmpFiles(root)
++
++        assertTrue("正式文件必须被恢复出来", target.isFile)
++        assertArrayEquals(
++            "恢复的必须是完整的旧数据（.rollback），不是可能残缺的 .tmp",
++            oldData,
++            target.readBytes(),
++        )
++        assertFalse(".rollback 恢复后应当不再存在", rollback.exists())
++        assertFalse("孤儿 .tmp 必须被清除", orphanTmp.exists())
++        assertEquals("恢复计数应为 1", 1, AtomicFileIo.lastRestoredCount)
++        assertEquals("被删除的应当只有那个 .tmp", 1, removed)
++    }
++
++    @Test
++    fun `crash after commit discards the stale rollback copy`() {
++        val root = tmpDir.newFolder("plugins")
++        val target = File(root, "ledger.bin")
++        val rollback = File(root, "ledger.bin${AtomicFileIo.ROLLBACK_SUFFIX}")
++
++        // 模拟「② 就位成功，③ 删备份前被杀」后的磁盘状态
++        target.writeBytes(newData)
++        rollback.writeBytes(oldData)
++
++        val removed = AtomicFileIo.cleanResidualTmpFiles(root)
++
++        assertArrayEquals(
++            "正式文件已是新数据，不得被陈旧备份覆盖",
++            newData,
++            target.readBytes(),
++        )
++        assertFalse("陈旧 .rollback 必须被删除", rollback.exists())
++        assertEquals("不应发生任何恢复", 0, AtomicFileIo.lastRestoredCount)
++        assertEquals(1, removed)
++    }
++
++    @Test
++    fun `orphan tmp without rollback is deleted and never promoted`() {
++        val root = tmpDir.newFolder("plugins")
++        val target = File(root, "firstwrite.bin")
++        val partialTmp = File(root, "firstwrite.bin.tmp")
++
++        // 模拟「首次写入、写到一半被杀」：tmp 残缺，正式文件从未存在过
++        partialTmp.writeBytes("par".toByteArray())
++
++        val removed = AtomicFileIo.cleanResidualTmpFiles(root)
++
++        assertFalse(
++            "残缺的 .tmp 绝不能被提升为正式文件——" +
++                "它与「rename 前崩」产生的完整 .tmp 在文件系统上无法区分。",
++            target.exists(),
++        )
++        assertFalse(partialTmp.exists())
++        assertEquals(0, AtomicFileIo.lastRestoredCount)
++        assertEquals(1, removed)
++    }
++
++    @Test
++    fun `committed files without residual suffixes are never touched`() {
++        val root = tmpDir.newFolder("plugins")
++        val keep = File(root, "keystore.enc").apply { writeBytes(oldData) }
++        val nested = File(root, "sub").apply { mkdirs() }
++        val keepNested = File(nested, "db.sqlite").apply { writeBytes(newData) }
++
++        val removed = AtomicFileIo.cleanResidualTmpFiles(root)
++
++        assertEquals(0, removed)
++        assertEquals(0, AtomicFileIo.lastRestoredCount)
++        assertArrayEquals(oldData, keep.readBytes())
++        assertArrayEquals(newData, keepNested.readBytes())
++    }
++
++    @Test
++    fun `happy path write still produces no residual files`() {
++        val root = tmpDir.newFolder("plugins")
++        val target = File(root, "nested/deep/ok.bin")
++
++        AtomicFileIo.writeBytesAtomic(target, newData)
++
++        assertArrayEquals(newData, target.readBytes())
++        val residuals = root.walkTopDown()
++            .filter { it.isFile && (it.name.endsWith(".tmp") || it.name.endsWith(AtomicFileIo.ROLLBACK_SUFFIX)) }
++            .toList()
++        assertTrue("正常写入路径不应留下任何残留：$residuals", residuals.isEmpty())
++    }
++
++    @Test
++    fun `failed write cleans its own tmp and leaves the previous version intact`() {
++        val root = tmpDir.newFolder("plugins")
++        val target = File(root, "guarded.bin")
++        AtomicFileIo.writeBytesAtomic(target, oldData)
++
++        // 让 writer 抛出，模拟序列化失败
++        val failure = runCatching {
++            AtomicFileIo.writeStreamAtomic(target) { error("writer blew up") }
++        }
++
++        assertTrue("写入失败必须向调用方抛出", failure.isFailure)
++        assertArrayEquals(
++            "写入失败后旧数据必须原样保留",
++            oldData,
++            target.readBytes(),
++        )
++        assertFalse(
++            "失败路径必须清掉自己的 .tmp",
++            File(root, "guarded.bin.tmp").exists(),
++        )
++    }
++
++    @Test
++    fun `multiple roots are all swept in a single pass`() {
++        val a = tmpDir.newFolder("filesA")
++        val b = tmpDir.newFolder("filesB")
++        File(a, "x.tmp").writeBytes(newData)
++        File(b, "y.tmp").writeBytes(newData)
++        File(b, "z.bin${AtomicFileIo.ROLLBACK_SUFFIX}").writeBytes(oldData)
++
++        val removed = AtomicFileIo.cleanResidualTmpFiles(a, b, File(tmpDir.root, "does-not-exist"))
++
++        assertEquals("两个 .tmp 应被删除", 2, removed)
++        assertTrue("缺失正式文件的 .rollback 应被恢复", File(b, "z.bin").isFile)
++        assertEquals(1, AtomicFileIo.lastRestoredCount)
++    }
++}
+-- 
+2.39.5
+

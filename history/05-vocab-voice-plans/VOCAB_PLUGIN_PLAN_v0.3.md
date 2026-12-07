@@ -1,0 +1,929 @@
+# 词卡学习插件（`plugin-vocab`）开发计划 v0.3
+
+> **v0.3 变更（2026-11-28）**：按用户「语音是必须得播放的」的要求，新增第 13 节：词条自带的**发音文件**（Anki 牌组导入等）存入本插件存储，并通过新输出端口 `play_request` 交给通用的**语音播放插件**（`plugin-voice`，见 `VOICE_PLUGIN_PLAN.md`）播放——复习 / 学习页「播放发音」、自动播放、列式自测「听音辨词」（v0.2 因 D-04 降级的语音二次自测由此恢复）。不做文字转语音。词卡插件仍不依赖任何其他插件：无连线或词条无发音时按钮不显示、请求零开销返回。`-Werror` 编译通过，测试全部通过。
+>
+> **v0.2 变更（2026-11-28）**：V1 主体从"纯逻辑层 + 骨架草案"推进到**全部代码完成**——数据层（SQL 仓储、设置、模型）、业务用例层（学习 / 复习 / 导入导出 / 统计）、11 个 Compose 页面、端口处理器与集成测试。
+> 全部 35 个 main 源文件在沙盒内用 kotlinc 2.4.21 + Compose 编译器插件 2.4.21 以 `-Werror` 编译通过（对照 plugin-api 完整源码与 Compose Multiplatform 1.9 桌面版 jar 做类型检查）；68 项 JUnit 测试通过，其中 11 项在真实 SQLite 上跑通 V1 全部业务流程。仍未做：Android Gradle 构建、真机验收。详见第 0 节与第 11 节。
+>
+> 适用仓库：`kira`（Planetarium Sky）源码交接包，提交 `a15a8a6`。
+> 本文是对用户「词卡 / FSRS 复习」构思的补全稿：以 UX 流程为主线，补齐数据模型、调度引擎、数据兼容、连线拓展、技术落地与验收。
+> 状态标记沿用 `docs/PLAN.md` 第 0 节：`[未开始]` `[进行中]` `[已完成]` `[暂定·可扩展]` `[预留]` `[待用户决策]`。
+> 文中所有框架事实均核对过交接包源码（`plugin-api`、`kernel`、`build-logic`、`app/ui`），引用处标注文件名。
+
+---
+
+## 0. 先读：这份计划和交付物里有什么
+
+| 交付物 | 位置 | 状态 |
+|---|---|---|
+| 本计划 | `VOCAB_PLUGIN_PLAN.md` | v0.2，待用户审阅 |
+| FSRS-6 调度器 Kotlin 移植（纯 Kotlin，零依赖）+ py-fsrs 一致性向量（18 个场景、100 步） | `.../fsrs/`、`src/test/.../fsrs/`、`src/test/resources/fsrs_conformance_fsrs6.json` | `[已完成]` v0.1 起，本轮复跑通过 |
+| 纯逻辑层：学习会话状态机、**复习会话状态机（新）**、学习 / 复习排序、日界、Anki 文本编解码、复习日志 CSV、**JSON 全量备份编解码（新）**、极简 JSON | `.../session/`、`.../compat/`、`.../util/` | `[已完成]` |
+| **数据层（新）**：模型、卡片快照 JSON、设置读写（KV）、全部 SQL 与行映射、仓储 | `.../data/VocabModels.kt`、`VocabSettings.kt`、`VocabSql.kt`、`VocabRepository.kt`、`VocabSchema.kt` | `[已完成]` 在真实 SQLite 上验证 |
+| **业务用例层（新）**：词书 / 词条 CRUD、学习会话（词卡 + 列式自测 + 补学 + 首次评分毕业 + 恢复）、复习会话（四按钮预览、撤销、搁置、暂停、难词、阶梯重现、恢复）、文本导入（分批事务、去重策略、guid 更新）、导出（Anki 文本 ×2、revlog CSV、JSON 备份）、备份恢复、统计、重排、连续天数、每日目标、端口发送、变量服务计数 | `.../core/VocabService.kt`、`LearnOps.kt`、`ReviewOps.kt`、`ImportExportOps.kt`、`StatsOps.kt` | `[已完成]` 在真实 SQLite 上验证 |
+| **Compose 页面（新）**：今日（主票）、学习、复习、词书、词书详情、词条编辑、导入、导出、统计、卡片信息、设置 | `.../ui/`（11 个页面，10 个文件） | `[已完成·待真机]` 用 Compose 编译器插件 + CMP 1.9 桌面版 jar 以 `-Werror` 编译通过；未在 Android 上渲染过 |
+| **插件入口（正式）**：6 入口、11 路由、5 输出端口、3 输入端口处理器（先持久化再回执、失败隔离）、激活建表、迁移钩子 | `VocabPlugin.kt`、`VocabPorts.kt` | `[已完成]` |
+| 插件骨架：Gradle DSL、空 Manifest、`assets.yaml`、`NOTICE.md` | `plugin-vocab/` | 就绪 |
+| 单元测试（仓库内 `./gradlew :plugins:plugin-vocab:testDebugUnitTest` 可直接运行） | `src/test/`：12 个测试类 57 项 | `[已完成]` 全部通过 |
+| **真实 SQL 端到端验证（新，沙盒专用）**：sqlite-jdbc 实现的 `PluginDatabase` + 11 项业务流程测试 + 一键脚本 | `research/jvm-verification/`（`harness/`、`tests/`、`generated/`、`run.sh`） | `[已完成]` 不属于插件模块；待批准 sqlite-jdbc 测试依赖后可移入 `src/test` |
+| 向量生成脚本 | `research/gen_fsrs_vectors.py`、`research/vectors_to_kotlin.py` | `[已完成]` |
+
+**验证边界（如实说明）**：
+
+- 已做：把交接包 `plugin-api/` 的全部 15 个源文件（含 Compose 部分，仅把 `android.net.Uri` 换成同名替身）和官方 `PluginTestHarness.kt` 编译成 JVM jar，再用它编译本插件全部 35 个 main 源文件（`-Werror`，零警告）与 12 个测试类；Compose 页面对照 Compose Multiplatform 1.9 桌面版 material3 / foundation / ui / runtime 做类型检查并用 Kotlin 2.4.21 自带的 Compose 编译器插件生成字节码。复刻 `CheckPluginForbiddenApisTask` 的源码正则与字节码常量池扫描：35 个源文件、363 个 class，0 违规。
+- 未做：Android Gradle 构建（`./gradlew check deferredReport`、Lint、`checkPluginManifestPermissions`）、真机 / 模拟器渲染与手势、真实 SQLCipher、200% 字体适配、剪贴板 1 MB 实测。Android 版 Material3（BOM 2026.11）与 CMP 1.9 的 API 若有细微差异，只会在仓库内编译时暴露，预计为个别参数名级别的修正。
+- 请按 `AGENTS.md` 第 3 节在仓库内复跑门禁后再视为通过。
+
+---
+
+## 1. 定位、边界与两层结构
+
+### 1.1 一句话定位
+
+`词卡学习`：一个默认关闭、可随时卸载的普通业务插件（`defaultEnabled.set(false)`），独立完成「建词书 → 按量学新词 → 列式二次自测 → 按 FSRS 记忆曲线复习」的全部闭环；连接到其他模块时，通过用户显式建立的管道连线对外报告学习事件、接收外部投递的生词。
+
+### 1.2 两部分结构
+
+```
+┌──────────────────────── 主体部分（独立运行，零连线也完整可用）────────────────────────┐
+│ 词书管理 · 词条/卡片 CRUD · 学习会话（词卡阶段 + 列式自测）· 复习会话（FSRS-6）        │
+│ 统计 · 设置 · 文本导入导出（粘贴 / 复制）· 每日提醒（可选权限）                        │
+│ 存储：context.database（SQLCipher）+ context.kv ；资源：SysAsset + 用户导入图片       │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────── 拓展部分（仅在用户于「连接配置」中建立连线后生效）─────────────┐
+│ 输出端口：card_learned / session_finished / daily_goal_reached / streak_updated /       │
+│           leech_detected                                                               │
+│ 输入端口：add_card / add_cards_text / adjust_daily_quota                               │
+│ 可选：变量服务（自身命名空间计数器）· 未来 D-04 音频、文档选择器、分享等宿主能力       │
+└───────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+对应 `AGENTS.md` 红线 1 的"管道流优先解耦原则"：主体部分不得 import 任何其他插件，不得假设 `variables`、`connections` 存在；拓展部分只声明自己的 `OutputPortSpec` / `InputPortSpec`（`Pipeline.kt`），并以 `PipeDeliveryReceipt` 为准处理结果。
+
+### 1.3 非目标（v0.x 不做）
+
+- 不做云同步、不做 AnkiWeb 同步（D-01 网络延后）。
+- 不做听力 / 发音播放（D-04 预留；见 1.4）。
+- 不做图片遮挡题、填空题（cloze）、多选题等题型；只做"正背面词卡 + 列式自测"。
+- 不做设备端 FSRS 参数训练（第 6.5 节给出替代路径）。
+- 不改壳层票面、不加悬浮按钮（`AGENTS.md` 红线 8）。
+
+### 1.4 框架硬约束盘点（直接决定了本插件的形态）
+
+| 约束 | 来源 | 对本插件的影响 |
+|---|---|---|
+| 插件只能依赖 `:plugin-api`，禁止第三方 Maven 库（`testImplementation` 不在构建检查的配置名单内，但 AGENTS 仍要求先提案） | `KernelPluginConventionPlugin.kt` 第 267–292 行、`AGENTS.md` 红线 2 | FSRS 引擎、TSV/JSON 编解码全部自写纯 Kotlin；不能用 kotlinx-serialization-json（`plugin-api` 只 `api` 了 coroutines 与 okio） |
+| 禁止 `java.io.File*`、`java.nio.file`、`Thread`、`Timer`、`WebView`、`coil`、`SharedPreferences` 等 | `CheckPluginForbiddenApisTask.kt` | 所有持久化走 `context.database` / `context.kv` / `context.storage`；`java.util.zip`、`java.security.MessageDigest`、`kotlin.random` 未被禁止，可用于 apkg 解压、guid 生成、模糊区间 |
+| 无网络 D-01、无音频 D-04、无前台服务 D-06 | `docs/PLAN.md` 第 2 节 | "语音二次自测"降级为"读音文本列"；音频字段只预留 `audio_ref` |
+| 插件拿不到 `Context` / `Activity` / 文件路径 | `PluginContext.kt` | 不能发起文件选择器（只有 `mediaStore.pickAndImportImage()` 选图）、不能弹出系统分享面板（`fileShare.createReadOnlyShareUri` 只返回 content URI，宿主没有给插件的分享入口，见 `KernelStorageCoordinator.kt` 第 124–142 行）、不能调用系统 TTS |
+| `deactivate()` 不保证调用 | `AGENTS.md` 红线 7 | 每一次评分、每一步会话进度都在当下事务内落库，会话可被杀进程后恢复 |
+| 主票面板很小、带下拉切换；内部页面继承所在栈最近一个声明过的面 | `MainTicketPanel.kt` 第 59–71 行 | 主票只放"今日概览 + 开始"，学习/复习会话必须从声明为 `SUB_TICKET` 的入口路由进入（第 3.2 节） |
+| 权限与 Manifest 必须 1:1 | `CheckPluginManifestPermissionsTask` | 若做每日提醒，需同时声明 `POST_NOTIFICATIONS`、`BackgroundPolicy.Deferrable`，且会触发宿主后台保活引导页（`PLAN.md` 第 8 节） |
+| 资源：优先 `SysAsset`，自带资源需 `assets.yaml` 登记 | `docs/CATALOG.md` | v0.x 不携带任何自带资源，图标用 `PluginDefaultAvatar` 首字图标 |
+
+---
+
+## 2. 术语与数据模型
+
+### 2.1 术语
+
+| 术语 | 含义 | 对应 Anki |
+|---|---|---|
+| 词书 Deck | 词条的集合，带每日额度 / 期望保留率 / 排序等覆盖设置 | Deck + Deck options |
+| 词条 Note | 一个单词的全部信息：单词、读音、释义、例句、备注、标签、图片、（音频预留） | Note |
+| 卡片 Card | 词条按"方向"生成的可复习单元：正向（词→义）、反向（义→词）、读音（读音→词） | Card / Card template |
+| 学习会话 | 引入新卡的一次过程：词卡阶段 + 列式二次自测，产出每张卡的首次 FSRS 评分 | 大致对应"学习步"，但机制不同（第 7.6 节） |
+| 复习会话 | 对到期卡片按 FSRS 评分的一次过程 | Review |
+| 复习日志 ReviewLog | 每次评分一行，追加写、可撤销 | revlog |
+| 日界 | 一天的起点，默认 04:00 本地时间 | "Next day starts at" |
+
+### 2.2 卡片状态机
+
+```
+            学习会话完成（首次评分）                 评分 Again
+  NEW ───────────────────────────► REVIEW ◄──────────────────────┐
+   │                                 ▲   └───────────────► RELEARNING ─┘ Good/Easy 回到 REVIEW
+   │ 会话未完成 / 阶梯未走完          │（阶梯走完）
+   └──────────► LEARNING ─────────────┘
+  任意状态可叠加标志：suspended（暂停，不进队列）、buried_until_day（搁置到次日）、leech（难词）
+```
+
+FSRS 层只认 `LEARNING / REVIEW / RELEARNING`（与 py-fsrs 一致，新卡 = LEARNING + step 0 + 无 S/D）；`queue` 列另存业务队列（`new/learning/review/relearning/suspended/buried`），两者分离，避免把"暂停"塞进算法状态。
+
+### 2.3 表结构（`context.database`，SQLCipher，`dataVersion = 1`）
+
+完整 DDL 见附录 B。要点：
+
+- `vocab_decks`：覆盖项全部可空，`NULL` 表示沿用全局设置（`context.kv`）。
+- `vocab_notes.guid`：稳定标识，导出到 Anki 的 `#guid column`，再导回时按 guid 更新而不是重复。
+- `vocab_cards`：`(note_id, direction)` 唯一；FSRS 字段 `state/step/stability/difficulty/due_ms/last_review_ms`；业务字段 `queue/reps/lapses/leech/learned_day/buried_until_day`。
+- `vocab_review_log.prev_card_json`：评分前的卡片快照，用于"撤销上一步"（第 5.2 节）。
+- `vocab_sessions.state_json`：会话检查点，每个操作后整体重写（第 4.5 节）。
+- 索引：`cards(queue, due_ms)`、`review_log(card_id, review_ms)`、`review_log(review_ms)`、`notes(deck_id, manual_order)`、`notes(word)`。
+
+### 2.4 KV 键（`context.kv`）
+
+| 键 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `settings.new_per_day` | Long | 20 | 全局每日新词额度 |
+| `settings.review_limit` | Long | 200 | 全局每日复习上限（0 = 不限） |
+| `settings.desired_retention` | String(Double) | 0.90 | 允许 0.70–0.97 |
+| `settings.learning_steps` | String | `60,600` | 秒；仅在"Anki 学习步模式"下使用 |
+| `settings.relearning_steps` | String | `600` | 秒 |
+| `settings.max_interval_days` | Long | 36500 | |
+| `settings.fuzz` | Boolean | true | |
+| `settings.fsrs_params` | String | 默认 21 参数 | Anki 粘贴格式 |
+| `settings.day_cutoff_hour` | Long | 4 | 日界 |
+| `settings.batch_size` | Long | 7 | 学习批大小（5–20） |
+| `settings.default_mask` | String | `NONE` | 词卡阶段默认遮盖模式 |
+| `settings.list_columns` | String | `MEANING` | 列式自测默认可见列 |
+| `settings.learn_order` / `settings.review_order` | String | `DECK_ORDER` / `DUE_FIRST` | |
+| `settings.leech_threshold` | Long | 8 | 与 Anki 默认一致 |
+| `settings.reminder_enabled` / `settings.reminder_hour` | Boolean / Long | false / 20 | 每日提醒 |
+| `session.active_id` | Long | — | 当前未结束会话（启动时恢复） |
+| `stats.streak_days` / `stats.streak_last_day` | Long | 0 | 连续学习天数 |
+
+---
+
+## 3. 信息架构与路由
+
+### 3.1 入口（侧边副券）
+
+`register()` 中声明的 `HomeEntrySpec`（`Routing.kt`）：同一插件多个入口在副券目录内作为一级项「词卡学习」下的二级列表展开。
+
+| 入口标题 | `routePath` | `target` | 说明 |
+|---|---|---|---|
+| 今日词卡 | `today` | `MAIN_TICKET` | 主票小面板：待学 N / 待复习 M / 连续天数 / 两个按钮 |
+| 开始学习 | `learn` | `SUB_TICKET` | 学习会话（含词书选择、额度、排序） |
+| 开始复习 | `review` | `SUB_TICKET` | 复习会话 |
+| 词书与导入 | `decks` | `SUB_TICKET` | 词书列表、词条管理、导入导出 |
+| 统计 | `stats` | `SUB_TICKET` | 今日 / 预测 / 保留率 / 卡片信息 |
+| 设置 | `settings` | `SUB_TICKET` | 全局与每词书设置、FSRS 参数、提醒 |
+
+主票按钮必须 `navigateTo(PluginRoute(pluginId, "learn"))` 这类**已声明为 `SUB_TICKET` 的入口路由**，否则按 `MainTicketPanel.subTicketEntryRoute` 的继承规则，会话页会被塞进主票小面板里（`MainTicketPanel.kt` 第 59–71 行）。
+
+### 3.2 内部路由（`registerScreen`）
+
+| `routePath` | 页面 | 进入方式 |
+|---|---|---|
+| `today` | 今日概览 | 入口 |
+| `learn` | 学习准备页 → 会话页（同一路由，内部状态切换，便于恢复） | 入口 / 主票 |
+| `review` | 复习准备页 → 会话页 | 入口 / 主票 |
+| `decks` | 词书列表 | 入口 |
+| `deck` (`params.id`) | 词书详情：词条列表、搜索、排序、批量操作 | `decks` |
+| `note` (`params.id` 或 `new`) | 词条编辑 | `deck`、会话中的"编辑" |
+| `import` (`params.deck`) | 文本粘贴导入：粘贴 → 解析预览 → 列映射 → 确认 | `deck`、`decks` |
+| `export` (`params.deck`) | 导出：选择格式 → 生成 → 复制到剪贴板 | `deck`、`settings` |
+| `stats` | 统计 | 入口 |
+| `card_info` (`params.id`) | 单卡信息：S/D/R、到期、历史 | `review`、`deck` |
+| `settings` | 设置 | 入口 |
+
+所有页面：中文平实文案、窄屏大字体适配、`BackHandler` 不拦截系统返回、不假设颜色（`PLUGIN_DEV_GUIDE.md` 第 3 节）。
+
+### 3.3 日界与额度
+
+- "今日" = `floor((now - cutoffOffset) / 1 天)` 得到 `day_index`，所有"今日学了多少"统计都用 `day_index` 而不是日历日期。
+- 新词额度：`min(全局, 词书覆盖)`，会话内可临时追加 `+5 / +10`（只对本次生效）。
+- 复习上限：到期卡超过上限时，按排序模式截断，剩余明天继续；上限为 0 表示不限。
+
+---
+
+## 4. 学习流程（新词引入）
+
+对应构思第 1、2、3、4 条。核心思想：**学习只负责"把陌生词变成可复习的卡"，不与复习混排**。
+
+### 4.1 会话建立
+
+```
+选择词书（默认：上次学的词书） → 今日剩余额度 N（可 +5/+10）
+→ 排序方式（第 4.7 节，默认沿用词书设置） → 批大小 K（默认 7）
+→ 生成会话队列：取 N 张 queue='new' 的卡，按排序切成 ⌈N/K⌉ 批
+→ 写入 vocab_sessions（kind='learn'，state_json 含队列、批索引、每卡尝试次数）
+```
+
+若存在未结束的学习会话（`session.active_id`），准备页先提示"继续上次（剩 x 张）/ 放弃"。
+
+### 4.2 词卡阶段（自动核对 + 自触发遮盖自测）
+
+- 默认 **全部字段展示**（"自动检查词卡条目"的第一层含义：用户逐张核对单词、读音、释义、例句）。
+- 顶部遮盖切换芯片，任意时刻可切换，并记为本会话默认：
+
+| 遮盖模式 | 隐藏的字段 | 自测方向 |
+|---|---|---|
+| 不遮盖（默认） | 无 | 浏览核对 |
+| 仅遮盖单词 | 单词 | 义 → 词 |
+| 仅遮盖释义 | 释义（含例句中的译文） | 词 → 义 |
+| 仅遮盖读音 | 读音 | 词形 → 读音 |
+| 全部遮盖 | 单词、读音、释义、例句 | 逐项点按揭示 |
+
+- 被遮盖字段显示为可点击的占位块，点按逐个揭示；揭示不计分，这一阶段不评分。
+- 每张卡的操作：`上一张` `下一张`（左右滑动等价）、`收藏★`、`太简单`（标记后该卡在本会话末直接按 Easy 毕业，不进列式自测）、`有问题`（打开词条编辑）、`暂停此卡`（移出会话并 `queue='suspended'`）。
+- "自动检查词卡条目"的第二层含义——**条目完整性检查**：进入会话时对本批卡做静态检查，出现以下情况在卡片右上角给出黄色标记并可一键跳到编辑：释义为空、读音为空（词书启用了读音方向时）、同词书内单词重复、字段含有未解析的 HTML / `[sound:...]` 残留。
+
+### 4.3 列式二次自测（防短时记忆）
+
+一批 K 张卡在词卡阶段看完后，进入同一批的列表视图：
+
+- 行 = 本批卡片，顺序默认 **打乱**（可切回原序）。
+- 列 = 单词 / 读音 / 释义，可见列由用户选择，默认只显示"释义"（义 → 词方向）；"读音"列在 D-04 之前仅为文本，D-04 落地后增加播放按钮与"听音辨词"列（第 1.4 节）。
+- 每行点按揭示隐藏列，然后选 `认识` / `不认识`；可对整批"全部认识"。
+- 判定：`认识` 且本会话从未失败 → 通过；`不认识` → 进入"再学一轮"：该卡追加到当前批之后的一个补学批，重新走词卡阶段 + 列式自测，尝试次数 +1。
+- 补学最多 3 轮；超过后强制毕业并打上 `今日难词` 标记（统计页可见）。
+
+### 4.4 结果 → FSRS 首次评分
+
+学习会话的产出是**每张卡的首次评分**，由此得到初始稳定性 / 难度（`FsrsScheduler.review` 在新卡上调用）：
+
+| 会话内表现 | 首次评分 | 默认参数下初始稳定性 |
+|---|---|---|
+| 标记"太简单" | Easy（4） | 8.30 天 |
+| 一次通过 | Good（3） | 2.31 天 |
+| 失败 1 次后通过 | Hard（2） | 1.29 天 |
+| 失败 ≥ 2 次 / 强制毕业 | Again（1） | 0.21 天（当天稍后或次日再见） |
+
+默认走 **"直接毕业"模式**（`learning_steps = []`，评分后立即进入 REVIEW，间隔按 FSRS 计算）。设置里可切换为 **"Anki 学习步模式"**（`learning_steps = 1m,10m`）：此时首次评分后卡片停留在 LEARNING 阶梯，阶梯到期的卡会出现在复习会话最前面（第 5.1 节）。两种模式对 FSRS 引擎都是原生支持，只是配置不同。
+
+`[待用户决策]` 默认取"直接毕业"还是"学习步"。推荐"直接毕业"，因为列式二次自测已经承担了 Anki 学习步"短时间内再看一次"的作用，再叠加 1m/10m 阶梯会让同一个词在半小时内出现 4 次以上。
+
+### 4.5 持久化与恢复
+
+- 每个操作（揭示不算，切卡、标记、列式判定、补学入队）后，`vocab_sessions.state_json` 在一个事务内整体重写；每张卡毕业时同一事务写 `vocab_cards` + `vocab_review_log(kind='learn_session')`。
+- 进程被杀后重开：`activate()` 读取 `session.active_id`，准备页提供"继续"。恢复后回到最后一次持久化的那一步，最多丢失"当前这一张卡"的浏览位置。
+- 会话结束页：学会 n、难词 m、用时、`今日剩余额度`；按钮 `继续学 +5`、`去复习`、`返回`。
+
+### 4.6 学习排序（自定义词卡排序）
+
+| 模式 | 规则 | 备注 |
+|---|---|---|
+| 词书顺序（默认） | `manual_order, id` | 导入顺序即词书顺序 |
+| 手动排序 | 词书详情页长按拖动写 `manual_order` | 与"词书顺序"共用字段 |
+| 随机 | 会话建立时洗牌，种子存入 `state_json` 以便恢复 | |
+| 字母 / 假名 / 拼音顺序 | `word COLLATE NOCASE` | 对非拉丁文字按 Unicode 码点 |
+| 最近添加优先 / 最早添加优先 | `created_at_ms DESC / ASC` | |
+| 收藏优先 | `starred DESC` 再按词书顺序 | |
+| 按标签分组 | 同标签相邻 | 便于主题式学习 |
+
+复习排序独立配置（第 5.1 节）。
+
+---
+
+## 5. 复习流程（FSRS-6，对标 Anki）
+
+### 5.1 队列构成与排序
+
+```
+队列 = [到期的 LEARNING/RELEARNING 阶梯卡（按 due_ms 升序，始终最前）]
+     + [到期的 REVIEW 卡：due_day ≤ today 且 queue='review'，按复习排序模式，截断到今日上限]
+排除：suspended、buried_until_day ≥ today、本会话已评分且未进入重学阶梯的卡
+```
+
+| 复习排序 | 规则 | 对应 Anki 选项 |
+|---|---|---|
+| 到期先后（默认） | `due_ms ASC` | Due date, then random |
+| 随机 | 洗牌 | Random |
+| 最易遗忘优先 | 按当前可提取性 R 升序（`FsrsScheduler.retrievability`） | Ascending retrievability |
+| 难度优先 | `difficulty DESC` | Descending difficulty |
+| 词书顺序 | `manual_order` | Order added |
+
+### 5.2 卡面与操作
+
+- 正面按卡片方向显示：正向卡显示单词（可选显示读音），反向卡显示释义，读音卡显示读音。
+- `显示答案` 后出现四个按钮，按钮上标注预计间隔（`FsrsScheduler.previewIntervals`，不含模糊），格式对齐 Anki：`<10分` `2天` `3周` `1.2年`。
+- 其他操作：`撤销`（恢复 `prev_card_json` 并删除该条日志，同一事务）、`暂停`、`搁置到明天`、`标记★`、`编辑词条`、`卡片信息`。
+- 键盘 / 手势：空格翻面、1–4 评分（外接键盘），左右滑动翻面（可关）。
+
+### 5.3 评分后的变化
+
+| 评分 | 引擎行为（见第 6 节） | 队列行为 |
+|---|---|---|
+| Again | 稳定性按遗忘公式下降且不高于 `S / e^(w17·w18)`，难度上升；进入 RELEARNING 阶梯（默认 10 分钟） | 本会话内 10 分钟后重现；`lapses += 1`；达到难词阈值（默认 8）→ `leech=1`，加标签 `leech`，默认同时暂停（可设置为仅标记） |
+| Hard | 稳定性小幅上升（×w15 惩罚），难度上升 | 排到间隔后 |
+| Good | 稳定性按回忆公式上升 | 同上 |
+| Easy | 稳定性上升更多（×w16 奖励），难度下降 | 同上 |
+
+每次评分在**一个事务**内：更新 `vocab_cards`、插入 `vocab_review_log`（含 `prev_card_json`、`duration_ms`、`optimizer_state`）、更新会话检查点。
+
+### 5.4 过期、提前与日界
+
+- 过期卡：按实际经过天数计算 R，再排程；不"补做"中间漏掉的复习。
+- 提前复习（到期前主动复习）：v0.x 不提供入口（Anki 需要筛选牌组）；`[预留]` 后续"自定义学习"入口，提前复习仍按同一公式计算（经过天数 < 1 时走短期公式）。
+- 日界切换时正在进行的会话不打断，统计按评分发生时刻归日。
+
+### 5.5 结束页
+
+复习 n 张、Again 比例、平均用时、明日预计到期数；按钮 `再复习提前到期`（预留）、`去学习`、`返回`。
+
+---
+
+## 6. 调度引擎（FSRS-6）规格
+
+### 6.1 选型结论
+
+| 候选 | 语言 / 许可 | 活跃度（GitHub `pushed_at`，2026-11 查） | 结论 |
+|---|---|---|---|
+| open-spaced-repetition/py-fsrs | Python / MIT | 2026-11-13，540★ | **移植参考源 + 一致性向量生成器**（本交付物已用 v6.3.3） |
+| open-spaced-repetition/ts-fsrs | TypeScript / MIT | 2026-11-27，895★ | 第二参考源；与 py-fsrs 互相验证 |
+| open-spaced-repetition/fsrs-rs | Rust / BSD-3 | 2026-11-23，467★ | Anki 实际使用的后端，含优化器；无法进插件（原生库 + 构建红线） |
+| open-spaced-repetition/FSRS-Kotlin | Kotlin / README 称 MIT 但仓库**无 LICENSE 文件** | 2025-08-07，28★ | **不采用**：遗忘曲线写成 `exp(-t/S)`（非 FSRS-6 幂律）、初始稳定性被 `coerceAtMost(0.1)` 截断、线性阻尼公式括号错误、用 `String.format("%.2f")` 截断精度、引用其 App 私有类型 |
+| ywegel/FsrsKt、TheRockYT/FsrsKt | Kotlin Multiplatform / **GPL-3.0** | 2026-11 / 2026-07 | 许可不兼容，不得复制 |
+| michalperlak/fsrs.kt | Kotlin / 无许可 | 2024-03 | 过旧（FSRS-4 时代） |
+| open-spaced-repetition/fsrs-optimizer | Python / BSD-3 | 2026-08-06 | 离线参数优化的官方工具，本插件按其 CSV 规范导出日志 |
+
+结论：**自行移植为纯 Kotlin，放在插件内部 `fsrs/` 包**（符合"只依赖 `:plugin-api`"），以 py-fsrs 为准、用其生成的向量做回归。上游 MIT 声明保存在 `plugin-vocab/NOTICE.md`。
+
+### 6.2 已完成的移植与验证
+
+- `FsrsScheduler.review(card, rating, reviewEpochMs)`：输入不可变 `FsrsCard`，输出新卡 + 日志 + 间隔毫秒；`retrievability()`；`previewIntervals()`；可注入随机源的 `fuzzIntervalDays()`。
+- `FsrsParameters.of()` 带 py-fsrs 的 21 项上下界校验，错误消息直接可展示；`parse()` 接受 Anki 粘贴格式，19 参数（FSRS-5）自动补 `w19 = 0, w20 = 0.5`（与 FSRS-5 固定衰减 0.5、无同日饱和项等价），17 参数拒绝并提示重新优化。
+- 一致性测试：18 个场景 100 步（含 py-fsrs 官方向量 `[0, 2, 11, 46, 163, 498, 0, 0, 2, 4, 7, 12, 21]`、记忆状态 `S≈53.6269 / D≈6.3575`、学习阶梯 Again/Hard/Good 规则、重学、同日复习、过期 60 天、无阶梯、单阶梯 Hard 规则、保留率 0.8、最大间隔 30 天、连续 10 次 Easy 难度触底 1.0）、模糊区间上下界 19 组、预览单调性、参数解析。全部通过（`OK (7 tests)`）。
+
+在仓库内复跑：把 `plugin-vocab/` 放到 `plugins/` 后 `./gradlew :plugins:plugin-vocab:testDebugUnitTest`；或在任意有 kotlinc 的机器上执行附录 E 的命令。
+
+### 6.3 公式摘要（以代码为准）
+
+| 项 | 公式 |
+|---|---|
+| 可提取性 | `R(t,S) = (1 + F·t/S)^(−w20)`，`F = 0.9^(−1/w20) − 1`，因此 `R(S,S) = 0.9` |
+| 下次间隔 | `I = (S/F)·(r^(−1/w20) − 1)` 四舍五入到整天，限制 `[1, maxInterval]`（r = 期望保留率，r = 0.9 时 I = S） |
+| 初始稳定性 / 难度 | `S0 = w[G−1]`；`D0(G) = w4 − e^(w5·(G−1)) + 1`，截断到 [1,10] |
+| 难度更新 | `ΔD = −w6·(G−3)`；`D' = D + ΔD·(10−D)/9`；`D'' = w7·D0(Easy，不截断) + (1−w7)·D'`，再截断 |
+| 回忆后稳定性 | `S' = S·(1 + e^w8·(11−D)·S^(−w9)·(e^(w10·(1−R)) − 1)·[Hard: w15]·[Easy: w16])` |
+| 遗忘后稳定性 | `S'_f = min( w11·D^(−w12)·((S+1)^w13 − 1)·e^(w14·(1−R)) , S / e^(w17·w18) )` |
+| 同日（<1 天）复习 | `S' = S·max(1 对非 Again, e^(w17·(G−3+w18))·S^(−w19))` |
+| 模糊 | 间隔 ≥ 2.5 天时在 `[round(d−δ), round(d+δ)]` 内均匀取整天，`δ = 1 + 0.15·(2.5~7 段) + 0.1·(7~20 段) + 0.05·(20+ 段)`，仅对 REVIEW 状态应用 |
+
+### 6.4 可配置项
+
+| 项 | 默认 | 范围 / 说明 | 作用域 |
+|---|---|---|---|
+| 期望保留率 | 0.90 | 0.70–0.97（Anki 建议区间） | 全局 / 每词书 |
+| 参数 w0..w20 | FSRS-6 默认 | 粘贴覆盖；越界即拒绝 | 全局 / 每词书 |
+| 学习步 / 重学步 | `[]` / `[10m]` | 秒列表；"Anki 学习步模式"为 `[1m,10m]` / `[10m]` | 全局 |
+| 最大间隔 | 36500 天 | ≥ 1 | 全局 |
+| 模糊 | 开 | | 全局 |
+| 每日新词 / 复习上限 | 20 / 200 | | 全局 / 每词书 |
+| 难词阈值与动作 | 8 / 暂停 | 仅标记 or 暂停 | 全局 |
+| 日界 | 04:00 | 0–23 | 全局 |
+
+### 6.5 参数优化路径（不做设备端训练）
+
+1. 统计页 → `导出复习日志（优化器格式）`：按 fsrs-optimizer README 的 schema 生成 CSV（`card_id, review_time, review_rating, review_state, review_duration`，时间为 UTC 毫秒）。
+2. 用户在电脑上运行 `python -m fsrs_optimizer revlog.csv`（或把日志导入 Anki 后用 Anki 内置优化），得到 21 个参数。
+3. 设置页粘贴 → `FsrsParameters.parse` 校验 → 保存；可选 `按日志重排所有卡片`（对每张卡用新参数重放其日志，等价 py-fsrs `reschedule_card`，在后台分批事务执行，可中断续跑）。
+4. `[预留]` 设备端优化器：需要 Adam + 对数损失 + 参数裁剪的纯 Kotlin 实现，建议在日志量超过 1000 条且用户确有需求时再立项。
+
+### 6.6 与 Anki 行为对照
+
+| 行为 | Anki（FSRS 开启） | 本插件 |
+|---|---|---|
+| 四按钮 + 预计间隔 | 有 | 有（不含模糊的预览） |
+| 学习步 / 重学步 | 有 | 有，默认学习步为空（第 4.4 节） |
+| 模糊 | 有 | 有，同 py-fsrs 公式 |
+| 难词 leech | 8 次 lapse，标签 + 暂停 | 同 |
+| 搁置 / 暂停 / 撤销 | 有 | 有 |
+| 提前复习、筛选牌组 | 有 | `[预留]` |
+| 同日多次复习 | 同一天多次评分用短期公式 | 同（经过天数 < 1 即视为同日，与 py-fsrs 一致） |
+| 参数优化 | 内置 | 导出日志离线优化后粘贴 |
+
+---
+
+## 7. 数据兼容（导入 / 导出）
+
+### 7.1 现状能力边界与所需提案
+
+| 能力 | 当前 `plugin-api` | v0.x 做法 | 需提案的最小新增契约（`AGENTS.md` 红线 1 例外条款，须用户批准） |
+|---|---|---|---|
+| 导入文本 | 无文档选择器；无剪贴板读取 API | 联票内 `OutlinedTextField` 由用户粘贴（系统粘贴菜单可用） | `PluginDocumentPicker.pickAndRead(mimeTypes, maxBytes): PickedDocument?`（镜像 `EncryptedPluginMediaStore.ForegroundMediaPickerBus` 的实现方式） |
+| 导入 .apkg | 同上 | 不支持 | 同上 + 20 MB 以上文件需放宽 `runtime_media_limits` 或另设上限 |
+| 导出文本 | `clipboard.copyText` 可用 | 复制到剪贴板（敏感标记关闭） | — |
+| 导出文件 | `fileShare.createReadOnlyShareUri` 只返回 URI，无分享面板入口 | 不支持 | `PluginFileShare.shareWithChooser(relativePath, displayName, mimeType)` 由宿主启动 `ACTION_SEND`（宿主已有 `UiShareAndFormatHelpers.kt` 可复用） |
+| 导入图片 | `mediaStore.pickAndImportImage()` | 词条编辑页可选一张图 | — |
+
+### 7.2 V1：文本粘贴导入（`compat/AnkiTextCodec.kt`）
+
+解析规则：
+
+1. 去 BOM；逐行读取；以 `#key:value` 开头的行按 Anki 2.1.54+ 头部处理：`separator`（Tab/Comma/Semicolon/Space/Pipe/Colon 或字面字符）、`html`、`tags`、`columns`、`notetype`、`deck`、`notetype column`、`deck column`、`tags column`、`guid column`。
+2. 无头部时自动探测分隔符：按前 20 行中 `\t`、`,`、`;`、`|` 的列数一致性打分；只有一列时按"单词 空格 释义"或"单词：释义"启发式拆分。
+3. 引号字段（`"a, b"`、`""` 转义）按 CSV 规则处理。
+4. `html:true` 时：`<br>` → 换行，`<img src="x">` → 记入 `image_ref` 待办列表（无文件无法导入，提示用户），`[sound:x]` → `audio_ref` 文本占位，其余标签剥离，HTML 实体解码。
+5. 特殊列（guid / deck / tags / notetype）剔除后，**常规列**默认映射：第 1 列 → 单词，第 2 列 → 释义，第 3 列 → 读音，第 4 列 → 例句，第 5 列 → 备注；预览页可逐列改映射或忽略。
+6. 去重：有 guid 则按 guid 更新；否则按（目标词书，单词）匹配，用户三选一：跳过 / 覆盖释义 / 作为新词条追加。
+7. 导入事务：每 200 行一个事务（避免大事务阻塞），每批后更新进度；中途失败保留已提交批次并报告行号。
+
+### 7.3 V1：导出
+
+| 格式 | 用途 | 内容 |
+|---|---|---|
+| Anki 文本（Basic） | 导入到 Anki / AnkiDroid 继续复习 | 头部 `#separator:tab`、`#html:true`、`#notetype:Basic`、`#deck:<词书名>`、`#guid column:1`、`#tags column:4`、`#columns:...`；列：guid、Front(单词[+读音])、Back(释义 `<br>` 例句)、tags |
+| Anki 文本（五字段） | 用户在 Anki 预先建好名为 `kira词卡` 的笔记类型（单词/读音/释义/例句/备注）时 | `#notetype:kira词卡`，7 列：guid、五字段、tags。Anki 会跳过笔记类型不存在的行，导出页要写明 |
+| 复习日志 CSV | fsrs-optimizer / 自行分析 | 第 6.5 节 schema |
+| JSON 全量备份 | 自家换机 / 回滚 / AI 处理 | `{formatVersion, exportedAt, settings, decks[], notes[], cards[], reviewLog[]}`，由 `util/MiniJson.kt` 生成；导入同一格式（按 guid 合并） |
+
+导出结果先 `storage.writeAtomic("exports/<name>")` 留档（便于将来分享面板契约落地时直接分享），再 `clipboard.copyText(label, text, sensitive = false)`；超过 1 MB 的文本提示"剪贴板可能失败，请分段导出（按词书）"。
+
+### 7.4 V2：`.apkg` 导入（依赖 7.1 的文档选择器提案）
+
+| apkg 代际 | 识别 | 处理 |
+|---|---|---|
+| Legacy 1（`collection.anki2`，schema 11） | zip 内仅 `.anki2` | 支持 |
+| Legacy 2（`collection.anki21` + 占位 `.anki2` + `meta`） | 导出时勾选 "Support older Anki versions" | **主要支持目标** |
+| Latest（`collection.anki21b`，zstd + schema 18 + protobuf） | zip 内有 `.anki21b` | 不支持；提示用户重新导出并勾选上述选项（需要 zstd 解码器，纯 Kotlin 实现成本高且需审批） |
+
+实现要点：
+
+- 解压：`java.util.zip.ZipInputStream`（未被禁用），限制单文件与总大小、拒绝路径穿越。
+- 读取 SQLite：插件无法用 `android.database.sqlite` 打开任意路径，也无纯 JVM 库可用（调研仅见练习性质的 `inferno-40/SQLite`、MoonBit 实现），因此需自写 **只读 SQLite 文件解析器**：解析 100 字节头、`sqlite_schema`、表 B-tree 遍历（含溢出页）、记录序列化格式；只需读 `col`（JSON 中的 `models`、`decks`）、`notes`（`flds` 以 `\u001f` 分隔、`tags`、`guid`）、`cards`（`nid`、`ord`、`type/queue/due/ivl/reps/lapses`、`data` JSON 内的 FSRS `s`/`d`/`dr`）、`revlog`。工作量约 500–700 行，另附夹具测试。
+- 字段映射：按笔记类型的字段名猜测（含"单词/Word/Front/表现/Expression"等词典），用户确认。
+- 媒体：`media` JSON 映射里的图片通过 `mediaStore.putBytes` 导入（受 `asset-spec.toml` 的 20 MB 单文件上限约束）；音频文件跳过并记录（D-04）。
+- 进度迁移：有 `revlog` 时按日志重放得到 FSRS 状态（忽略 `type=4/5` 手动项与 `3` 筛选项，或按用户选择保留）；无日志但 `cards.data` 含 `s/d` 时直接写入并以 `due` 推算 `last_review`。
+- `[暂定·可扩展]` 单次导入上限 2 万词条。
+
+### 7.5 Anki 结构速查
+
+- `revlog`：`id`(毫秒) `cid` `usn` `ease`(1–4) `ivl`(负数=秒) `lastIvl` `factor`(FSRS 下为难度×100 区间 100–1100) `time`(毫秒) `type`(0 学习 1 复习 2 重学 3 筛选 4 手动 5 重排)。
+- `notes.flds` 用 `0x1F` 分隔字段；`notes.guid` 为 base91 字符串；`cards.ord` 为模板序号。
+- Anki 文本导入头部键：`separator / html / tags / columns / notetype / deck / notetype column / deck column / tags column / guid column`。
+
+### 7.6 与 Anki 的差异声明（写进导出页与文档）
+
+- 学习会话（词卡 + 列式自测）不是 Anki 的学习步；导出到 Anki 后，Anki 只会拿到词条，不含我们的学习历史。
+- 我们导出的 revlog CSV 面向优化器，不是 Anki 的 revlog 表；Anki 文本导入本身不支持导入历史。
+- 反向卡 / 读音卡是我们的"方向"，导出到 Basic 时只导正向；五字段笔记类型下由用户在 Anki 自建模板。
+
+---
+
+## 8. 拓展部分：连接到其他插件时的效果
+
+全部通过 `registry.registerOutputPort / registerInputPort` 声明，`context.pipes.emit(...)` 发送；无连线时 `emit` O(1) 返回空列表（`KernelPipelineBroker.kt`），主体行为零影响。
+
+### 8.1 输出端口
+
+| `portId` | 触发时机 | 字段（`PortFieldSpec`） | 典型连线 |
+|---|---|---|---|
+| `card_learned` | 学习会话中一张卡毕业 | `word TEXT`, `deck TEXT`, `first_rating INT`, `attempts INT` | → 手记/日志类模块记录 |
+| `session_finished` | 任一会话结束 | `kind TEXT(learn/review)`, `cards INT`, `again_count INT`, `duration_sec INT`, `deck TEXT` | → 代币/物品类模块 `apply_delta`（用户在连线里绑定常量 `item_key`、`delta`）；→ 专注统计 |
+| `daily_goal_reached` | 当日新词额度与复习全部完成（每日最多一次） | `day INT`, `learned INT`, `reviewed INT` | → 成就/徽章类模块 |
+| `streak_updated` | 连续天数变化 | `streak_days INT`, `increased BOOL` | → 提醒/仪表盘模块 |
+| `leech_detected` | 卡片达到难词阈值 | `word TEXT`, `lapses INT` | → 手记模块生成"攻克清单" |
+
+### 8.2 输入端口
+
+| `portId` | 字段 | 行为与回执 |
+|---|---|---|
+| `add_card` | `word TEXT(必填)`, `meaning TEXT`, `reading TEXT`, `example TEXT`, `deck TEXT(默认"收件箱")`, `tags TEXT`, `source TEXT` | 幂等：同词书同单词已存在则不重复，回执 `{accepted BOOL, note_id INT, duplicated BOOL}`；来源写入 `notes.source = pipe:<sourcePluginId>` |
+| `add_cards_text` | `text TEXT(必填，TSV/CSV 文本)`, `deck TEXT` | 复用 7.2 解析器（无交互、默认映射），回执 `{accepted BOOL, imported INT, skipped INT, error TEXT}`；单包上限 4096 字符（`PipeValue.Text` 的既有惯例） |
+| `adjust_daily_quota` | `delta INT(默认 5)`, `scope TEXT(today/permanent)` | 调整今日或全局新词额度，回执 `{new_quota INT}` |
+
+输入端口处理器（`PluginPortHandler.onPacket`）先持久化再返回，异常只会被归因到本插件（`KernelPipelineBroker.dispatchFromPort` 的隔离语义）。
+
+### 8.3 回执处理原则
+
+- 发送方只记录回执到本地日志表（`vocab_pipe_log`，可选），不弹窗、不重试、不阻塞会话。
+- `SKIPPED_TARGET_UNAVAILABLE` / `SKIPPED_STORE_UNAVAILABLE` 视为正常。
+- 不把 `EventBus` 当作连线替代；不依赖 `variables` 的跨插件授权（尚未开放）。
+
+### 8.4 变量服务（可选）
+
+通过 `context.services.findVariableService()` 在自身命名空间登记 `vocab.learned_total`、`vocab.streak_days` 等计数（`VariableAction.Register/Add`），便于宿主诊断与未来跨插件授权开放后被读取；任何 `Busy/Unavailable/Rejected` 都只记日志，不影响主体。
+
+### 8.5 等待宿主能力落地后的拓展
+
+| 宿主能力 | 落地后本插件新增 |
+|---|---|
+| D-04 音频 | 词条音频字段、列式自测"听音辨词"列、复习卡自动播放 |
+| 文档选择器 / 分享契约（第 7.1 节） | .txt/.csv/.apkg 文件导入、文件导出 |
+| 跨插件变量授权 | 直接向代币类插件加分而不必连线 |
+
+---
+
+## 9. 通知与后台（可选能力）
+
+- 每日提醒：`BackgroundPolicy.Deferrable` + `Permission.POST_NOTIFICATIONS`（DSL 与 Manifest 同步声明）；用 `scheduler.scheduleOneOff(taskId="daily_reminder", initialDelayMs=到下一次提醒时刻)`，任务执行时若今日仍有待复习卡则 `notifications.notify(PluginNotificationSpec(..., targetRoutePath="review"))`，然后重新排下一次。
+- 四态权限处理：`GRANTED` 正常；`PARTIAL` 不适用；`DENIED` 显示说明并可再次请求；`PERMANENTLY_DENIED` 提供 `openSystemNotificationSettings()`。
+- 国产 ROM 可能延后 WorkManager 任务，设置页注明"提醒可能延迟数十分钟"；不使用 `Exact`。
+- `[待用户决策]` 是否在 V1 就声明后台策略：声明后宿主会向用户展示后台保活引导页（`PLAN.md` 第 8 节）。推荐 V1 用 `None`，V3 再加提醒。
+
+---
+
+## 10. 技术落地
+
+### 10.1 模块目录
+
+```
+plugins/plugin-vocab/
+├── build.gradle.kts                      kernelPlugin { id "vocab"; displayName "词卡学习"; dataVersion 1; defaultEnabled false }
+├── NOTICE.md                             py-fsrs / ts-fsrs MIT 声明
+├── src/main/AndroidManifest.xml          V1 为空 manifest；V3 加 POST_NOTIFICATIONS
+├── src/main/plugin-assets/assets.yaml    files: []
+└── src/main/kotlin/dev/planetarium/sky/plugin/vocab/
+    ├── VocabPlugin.kt                    register()/activate()/deactivate()/migrateData()
+    ├── VocabPorts.kt                     端口常量与 PortFieldSpec
+    ├── data/VocabSchema.kt               DDL、索引、版本
+    ├── data/VocabModels.kt               Deck / Note / NoteDraft / Card / CardView / ReviewLogEntry / SessionRow / DeckCounts、CardJson
+    ├── data/VocabSql.kt                  全部 SQL 文本、行映射、PluginSqlTransaction 扩展（薄层，只做映射）
+    ├── data/VocabRepository.kt           PluginDatabase 上的只读查询与 tx 入口
+    ├── data/VocabSettings.kt             kv 读写与默认值（VocabSettingsSnapshot、VocabKeys）
+    ├── core/VocabService.kt              用例层入口：词书 / 词条、设置、连续天数、每日目标、端口发送、变量计数、管道添加生词
+    ├── core/LearnOps.kt                  学习会话用例（建立 / 恢复 / 每步落库 / 毕业评分 / 结束页）
+    ├── core/ReviewOps.kt                 复习会话用例（队列 / 评分 / 撤销 / 搁置 / 暂停 / 难词 / 卡片信息 / 按日志重排）
+    ├── core/ImportExportOps.kt           文本导入（分批事务、去重）、Anki / CSV / JSON 导出、备份恢复
+    ├── core/StatsOps.kt                  今日概览与统计快照
+    ├── session/ReviewSession.kt          复习会话状态机（纯逻辑，含 JSON 检查点）
+    ├── fsrs/FsrsModels.kt  fsrs/FsrsScheduler.kt        ← 已完成并验证
+    ├── session/LearnSessionEngine.kt     学习会话状态机（纯逻辑）
+    ├── session/ReviewQueue.kt            队列构成与排序（纯逻辑）
+    ├── session/DayIndex.kt               日界换算
+    ├── compat/AnkiTextCodec.kt           TSV/CSV/Anki 头部 导入导出
+    ├── compat/OptimizerRevlogCsv.kt      fsrs-optimizer CSV
+    ├── compat/VocabBackupJson.kt         JSON 全量备份
+    ├── util/MiniJson.kt                  极简 JSON 读写（无第三方库）
+    └── ui/                               Compose 页面（11 个）
+        ├── VocabUi.kt / Format.kt        页面骨架、选择器、步进器、确认框、文案与格式化
+        ├── TodayScreen.kt                主票小面板：一行概览 + 两个按钮
+        ├── LearnScreen.kt                准备 → 词卡阶段（遮盖芯片、逐项揭示、太简单 / 收藏 / 编辑 / 暂停）→ 列式自测 → 结束页
+        ├── ReviewScreen.kt               准备 → 正面 / 显示答案 → 四按钮（预计间隔）→ 撤销 / 搁置 / 暂停 / ★ / 编辑 / 信息 → 结束页
+        ├── DecksScreen.kt / DeckDetailScreen.kt   词书列表、新建；详情：搜索、排序、分页、多选批量、上移下移、词书设置对话框
+        ├── NoteEditScreen.kt             词条字段、标签、收藏、选图（mediaStore）、卡片状态与暂停
+        ├── ImportExportScreens.kt        粘贴 → 解析预览 → 列映射 → 去重策略 → 导入；JSON 备份恢复；四种导出
+        ├── StatsScreens.kt               统计页与单卡信息页
+        └── SettingsScreen.kt             额度 / 日界 / 批大小 / 遮盖 / 排序 / 毕业模式 / 保留率滑块 / 阶梯 / 参数校验 / 难词 / 重排
+
+research/jvm-verification/                 沙盒验证（不进插件模块）
+├── run.sh                                 一键：编译 plugin-api → -Werror 编译插件 → 编译并运行全部测试
+├── harness/JdbcPluginDatabase.kt          sqlite-jdbc 实现的 PluginDatabase（真实事务 / 回滚）
+├── harness/SqlitePluginContext.kt         其余能力委托 FakePluginContext，仅替换 database
+├── generated/GeneratedManifest.kt         build-logic 生成物的手写替身
+└── tests/VocabServiceSqliteTest.kt        11 项端到端业务流程测试
+```
+
+### 10.2 `kernelPlugin` DSL
+
+```kotlin
+plugins { id("mk.plugin") }
+
+kernelPlugin {
+    id.set("vocab")
+    displayName.set("词卡学习")
+    dataVersion.set(1)
+    sensitive.set(false)
+    defaultEnabled.set(false)
+    background.set(BackgroundPolicy.None)      // V3 改为 Deferrable 并声明 POST_NOTIFICATIONS
+}
+```
+
+### 10.3 分层：纯逻辑层 vs 适配层
+
+- **纯逻辑层**（无 `plugin-api`、无 Android）：`fsrs/`、`session/`、`compat/`、`util/`。可在任何 JVM 上单测，也是本交付物已编译验证的部分。
+- **适配层**：`VocabPlugin.kt`、`data/`、`ui/`。只做"调用纯逻辑 → 写库 → 渲染"，用 `FakePluginContext` 做集成测。
+- 规则：纯逻辑层的函数全部以 epoch 毫秒、不可变数据类为输入输出；不读系统时间（由适配层传入 `nowMs`），保证可重放与可测试。
+
+### 10.4 持久化规则
+
+1. 一次评分 = 一个 `context.database.inTransaction { }`，内含 cards 更新、review_log 插入、sessions 检查点更新。
+2. 导入每 200 行一个事务。
+3. `kv` 只放设置与少量指针（活动会话 id、连续天数），业务数据不进 kv。
+4. 撤销 = 事务内：读最后一条日志 → 用 `prev_card_json` 还原卡片 → 删除日志 → 回滚会话检查点中的计数。
+5. 所有写入发生在用户操作当下；不依赖 `deactivate()`。
+
+### 10.5 `dataVersion` 与迁移
+
+- V1 = 1。任何表结构变更 +1，并实现 `migrateData(from, to, context)`：只做 `ALTER TABLE ADD COLUMN` / 新建表 / 回填，禁止删列；每个迁移配一个用 `FakePluginDatabase` 记录语句的测试。
+- 降级由宿主锁定（`DATA_LOCKED`），插件不处理。
+
+### 10.6 性能预算
+
+- 目标：单设备 2 万词条 / 4 万卡片 / 50 万日志仍流畅。
+- 到期查询走 `(queue, due_ms)` 索引；词条列表分页 100；统计预测按天聚合一次缓存到会话。
+- 列式自测与词卡页只持有当前批（≤ 20 张）数据。
+
+### 10.7 禁用 API 核对（本插件会碰到的）
+
+| 需要 | 用法 | 是否触碰红线 |
+|---|---|---|
+| 随机（洗牌、模糊） | `kotlin.random.Random` | 否 |
+| 哈希（guid、去重） | `java.security.MessageDigest`、`java.util.UUID` | 否 |
+| 解压 apkg | `java.util.zip.ZipInputStream` 读取 `ByteArray`（`storage.openReadStream` 提供流） | 否（不是 `java.io.File`） |
+| 时间 | 只用 `Long` 毫秒与 `java.util.TimeZone` 偏移；不用 `java.time` 也可 | 否 |
+| JSON | 自写 `MiniJson`（`org.json` 在 JVM 单测里不可用） | 否 |
+| 线程 | 只用 `context.pluginScope` 协程 | 否 |
+
+### 10.8 测试策略
+
+| 层 | 手段 | 覆盖 |
+|---|---|---|
+| 纯逻辑 | JUnit4（已随 `mk.plugin` 自动注入） | FSRS 一致性向量；会话状态机全路径（含恢复）；排序；编解码往返；日界 |
+| 适配层 | `FakePluginRegistry` + `FakePluginContext`（`PluginTestHarness.kt`） | 入口与路由注册（6 个入口、12 个路由、`SUB_TICKET` 正确）；端口注册与 `invokeInputPort` 幂等；`FakePluginDatabase.executedStatements` 断言事务边界；kv 设置默认值；四态权限（V3）；`shutdown` 后 scope 取消 |
+| 真机验收 | 鸿蒙 4.1 + API 28 模拟器 + 最新模拟器（`PLAN.md` 9.5） | 杀进程恢复会话；200% 字体下列式自测不截断；SQLCipher 真实事务；剪贴板导出 1 MB 文本 |
+
+`[待用户决策]` 是否批准 **测试专用** `testImplementation("org.xerial:sqlite-jdbc")`（Apache-2.0，不进 APK）以在 JVM 上跑真实 SQL；不批准则对 SQL 层只做语句录制断言 + 手写内存表模拟（参考 `VariableSnapshotDatabaseTest.kt` 的做法）。
+
+### 10.9 需要用户批准的事项汇总
+
+1. 新增 `plugin-api` 契约：文档选择器（导入文件）— V2 前置。
+2. 新增 `plugin-api` 契约：分享面板（导出文件）— V2 前置。
+3. 测试依赖 `sqlite-jdbc`（可选）。
+4. V3 声明 `BackgroundPolicy.Deferrable` + `POST_NOTIFICATIONS`（会出现后台保活引导页）。
+5. 第 4.4 / 9 节的两个默认值决策。
+
+---
+
+## 11. 里程碑与验收
+
+### V1 主体可用 `[代码完成 · 待仓库内构建与真机验收]`（目标：不连任何线即可每天用）
+
+- 内容：词书 / 词条 CRUD；文本粘贴导入；学习会话（词卡 + 列式自测 + 补学循环 + 恢复）；复习会话（FSRS-6、四按钮预览、撤销、暂停、搁置、难词）；统计基础页；设置；剪贴板导出（Anki 文本、revlog CSV、JSON）。
+- 验收：
+  - `./gradlew :plugins:plugin-vocab:testDebugUnitTest` 与 `check deferredReport` 全绿，`git status` 仅改动 `plugins/plugin-vocab/`。
+  - 粘贴 1000 行 TSV 导入 < 3 秒，重复导入不产生重复词条。
+  - 学习 20 词 → 列式自测 → 强杀进程 → 重开可继续；毕业卡在复习页出现时间符合第 4.4 节表。
+  - 复习 Again 的卡 10 分钟内重现；撤销后卡片状态与日志数回到之前。
+  - 导出的 Anki 文本在桌面版 Anki 25.x 中导入成功（Basic），再导出回来按 guid 不重复。
+- **v0.2 验收记录（沙盒 JVM，真实 SQLite）**：
+  - 粘贴 1000 行 TSV 导入：`VocabServiceSqliteTest.import 1000 tsv rows fast and idempotent`，内存 SQLite 上远低于 3 秒；重复导入 1000 行全部跳过；带 `#guid column` 的行按 guid 更新不重复。✔
+  - 学习 10 词 → 列式自测 → 补学 → 毕业：首次评分与第 4.4 节表一致（Easy 8.2956 / Good 2.3065 / Hard 1.2931 / 强制 Again 0.212），毕业卡进入 review 队列、`learned_day` = 今日、`review_log.kind = learn_session`。✔
+  - 强杀进程恢复：新建 Service 实例从 `vocab_sessions.state_json` 恢复学习 / 复习会话，状态逐字段相等；被删除的卡在恢复时自动跳过。✔
+  - 复习 Again 的卡 10 分钟后重现（主队列空时提前展示）；撤销后卡片状态与日志数回到之前。✔ 搁置次日回归、暂停不进队列、难词阈值触发暂停 + `leech` 标签 + `leech_detected` 端口。✔
+  - 导出 Anki Basic 头部与行数正确、复制到剪贴板（非敏感）、留档 `exports/`；revlog CSV 可被自身解析器读回；JSON 备份导入全新库后词条 / 卡片状态 / 日志一致，二次导入按 guid 更新不重复。✔
+  - 端口：`add_card` 幂等（同词书同单词返回 duplicated）、`add_cards_text` 复用解析器、`adjust_daily_quota` 两种作用域；FakePluginDatabase 下处理器返回失败回执且事务回滚，不抛异常。✔
+  - 尚未执行：`./gradlew :plugins:plugin-vocab:testDebugUnitTest`、`check deferredReport`、真机 UI、SQLCipher、桌面版 Anki 实际导入。
+
+### V2 数据兼容增强 `[未开始]`（依赖 10.9 第 1、2 项批准）
+
+- 文件导入 .txt/.csv/.apkg（Legacy 1/2），revlog 重放迁移进度；文件导出走分享面板。
+- 验收：AnkiDroid 导出的 Legacy 2 apkg（含 revlog）导入后，抽 20 张卡的 S/D 与 Anki 卡片信息一致（±0.01）。
+
+### V3 连线与提醒 `[未开始]`
+
+- 五个输出端口、三个输入端口；每日提醒；变量服务计数。
+- 验收：在「连接配置」中把 `session_finished` 连到任一具备 `apply_delta` 输入端口的模块，完成一次复习后回执 `DELIVERED`；停用目标模块后回执 `SKIPPED_TARGET_UNAVAILABLE` 且会话不受影响。
+
+### V4 进阶 `[预留]`
+
+- 自定义学习（提前复习）、设备端优化器、D-04 音频列、anki21b。
+
+---
+
+## 12. 已做假设与待决策清单
+
+| # | 事项 | 本计划采用的默认 | 备选 |
+|---|---|---|---|
+| 1 | "学习时自动检查词卡条目"的含义 | 默认全显核对 + 条目完整性检查（第 4.2 节） | 仅其一 |
+| 2 | 学习毕业默认模式 | 直接毕业（学习步为空） | Anki 学习步 1m/10m |
+| 3 | 反向卡 / 读音卡 | 每词书设置，默认只生成正向卡 | 默认双向 |
+| 4 | 难词动作 | 标记 + 暂停 | 仅标记 |
+| 5 | 主票面板内容 | 概览 + 两个按钮 | 加"今日难词"列表 |
+| 6 | V1 是否声明后台策略 | 否（`None`） | 是 |
+| 7 | 插件 id / 名称 | `vocab` / 「词卡学习」 | `wordcards` 等 |
+| 8 | 导出到 Anki 的默认笔记类型 | Basic 两列 | 五字段自定义类型 |
+| 9 | 真实 SQL 测试放在哪里 | `research/jvm-verification/`（sqlite-jdbc 只在沙盒使用，不进插件 build.gradle.kts） | 批准 `testImplementation("org.xerial:sqlite-jdbc")` 后整体移入 `src/test`，Gradle 内直接跑 |
+| 10 | 词条图片的存储方式 | `vocab_notes.image_ref` 存 `MediaRef` 的 JSON（sha256 / ext / mime / size），页面用 `AssetImage` 渲染 | 只存 `media://` URI，渲染时再查询媒体表 |
+| 11 | 关闭词书的某个卡片方向时 | 只补不删：已有卡片与进度保留 | 删除该方向下 `reps = 0` 的新卡 |
+| 12 | 每次复习评分的 `duration_ms` | 从显示正面到评分的时间，上限 10 分钟 | 不记录 |
+
+**本轮按推荐默认实现、仍可在设置页切换的项**：#2 直接毕业（`LearnMode.DIRECT`，可切 `ANKI_STEPS` 并编辑阶梯）、#4 难词"标记 + 暂停"（可切"仅标记"）、#3 默认只生成正向卡（词书设置里勾选反向 / 读音）。#6 后台策略保持 `None`，设置页"提醒"段只显示说明文字。
+
+---
+
+## 13. 发音：词条自带音频 + 通用语音播放插件 `[已完成·待真机]`（v0.3）
+
+### 13.1 原则
+
+- 词卡插件**自己保管发音文件、只发播放请求、不播放**：发音文件存在本插件的 `context.storage`（加密、路径受限），播放时把字节通过新输出端口 `play_request` 交给任何具备「播放音频」输入端口的模块（当前即 `plugin-voice` 的 `play_clip`）。词卡插件不 import、不假设对方存在；无连线或词条没有发音时 `requestAudio` 零开销返回 false，页面不显示播放按钮。
+- 不做文字转语音：没有发音文件的词条就是没有声音（用户决定）。
+- 字段名与 `play_clip` 同名（`audio_base64` / `mime` / `label` / `tag` / `priority`），内核按同名透传，用户建连线时无需字段映射。
+- 真正出声依赖宿主 D-04 契约（`host-proposal-d04/`），与词卡插件无关。
+
+### 13.2 发音文件约定（`data/AudioRefs.kt`）
+
+| 项 | 约定 |
+|---|---|
+| 存放 | `context.storage` 的 `audio/<sha256>.<ext>`，相同内容只存一份；`ext` ∈ mp3 / ogg / oga / opus / m4a / mp4 / aac / wav / flac / 3gp / amr |
+| `vocab_notes.audio_ref` | `storage:audio/<sha256>.<ext>`；其他形式（文本导入保留的 Anki `[sound:xxx.mp3]` 文件名）只是占位，`AudioRefs.storagePath` 返回 null，不可播放 |
+| 写入 | `VocabService.attachAudio(noteId, bytes, ext)`：校验非空、≤ 3 MB（与 `play_clip` 的 Base64 上限对齐）、格式；写文件（去重）后在事务内更新 `audio_ref` |
+| 来源 | **V2 的 `.apkg` 导入**（第 7.4 节：`media` 映射里的音频文件 → `attachAudio`；依赖第 7.1 节的文档选择器契约提案）；文本粘贴导入没有文件 |
+| 备份 | JSON 全量备份只含 `audio_ref` 字符串，不含文件本体；文件随 `.apkg` 重新导入恢复（后续可扩展为备份内嵌） |
+
+### 13.3 端口
+
+| `portId` | 字段 | 触发 |
+|---|---|---|
+| `play_request`（输出） | `audio_base64`（必填）、`mime`（按扩展名）、`label`（单词）、`tag`（`review:<cardId>` / `learn:<cardId>`）、`priority`（`interrupt`：换卡即停上一条；`normal`：排在后面） | 播放按钮、自动播放 |
+
+### 13.4 页面行为（只对带发音文件的词条）
+
+| 页面 | 有连线时 | 自动播放（设置开启时） |
+|---|---|---|
+| 复习 | 卡片下方「播放发音」 | 正面是单词的卡翻到即播；反向卡在显示答案后播（不用声音泄露答案） |
+| 学习 · 词卡阶段 | 工具栏「播放发音」 | 单词可见时翻到即播；遮盖单词时不自动播，由用户点按 → 听音辨词 |
+| 学习 · 列式自测 | 带发音的行显示「播放发音」；隐藏单词列时顶部提示"听音辨词" | 不自动 |
+| 设置 | 「发音」段：自动播放开关、连线状态说明、发音来源说明 | — |
+
+### 13.5 设置键
+
+| 键 | 类型 | 默认 |
+|---|---|---|
+| `settings.auto_play_audio` | Boolean | false |
+
+### 13.6 验收（待真机，依赖 D-04 接入与 V2 导入）
+
+- 导入带发音的 `.apkg` 后，词条 `audio_ref` 为 `storage:audio/…`，相同音频的词条共用一个文件。
+- 在「连接配置」建立 `vocab.play_request → voice.play_clip` 后，复习页出现「播放发音」；翻卡自动播放；列式自测隐藏单词列后逐行播放。
+- 停用语音插件：按钮消失（`hasActiveWires` 为 false），复习流程不受影响。
+- 沙盒已验证（真实 SQLite）：`attachAudio` 去重与 `audio_ref` 写回、非法格式 / 空文件 / 不存在词条的拒绝、`play_request` 的 Base64 字节与 `mime` 一致。
+
+---
+
+## 附录 A：页面清单（文字线框，UI 测试阶段不做要求）
+
+- **今日词卡（主票）**：一行"待学 12 · 待复习 37 · 连续 5 天"，两个按钮"开始学习""开始复习"，无其他元素。
+- **学习准备页**：词书下拉；"今日剩余 20 张"+"+5/+10"；排序下拉；批大小；"开始"；若有未完成会话显示"继续上次"。
+- **词卡页**：顶部进度"第 2/3 批 · 3/7"；遮盖芯片组；卡片区域（单词 / 读音 / 释义 / 例句 / 图片）；底部"上一张 / 下一张"，工具栏"★ / 太简单 / 有问题 / 暂停"。
+- **列式自测页**：列可见性开关（单词 / 读音 / 释义）；顺序切换；每行左侧揭示区右侧"认识 / 不认识"；底部"完成本批"。
+- **复习页**：顶部"剩余 37（阶梯 2）"；正面；"显示答案"；四按钮带间隔；工具栏"撤销 / 搁置 / 暂停 / 编辑 / 信息"。
+- **词书详情**：搜索框；排序；词条列表（单词 / 释义摘要 / 状态点）；长按拖动排序；多选批量（删除、移动、标签、暂停）；"导入""导出"。
+- **导入页**：粘贴框 → "解析" → 预览表格（前 50 行）+ 列映射下拉 + 去重策略 → "导入"。
+- **统计页**：今日学 / 复习 / 用时；未来 7 / 30 天到期柱状；近 30 天保留率；各词书进度条；"导出复习日志"。
+- **设置页**：额度、保留率滑块（0.70–0.97）、学习模式、参数文本框 + 校验提示、最大间隔、模糊、日界、难词、提醒（V3）。
+
+## 附录 B：DDL（`data/VocabSchema.kt` 同步维护）
+
+```sql
+CREATE TABLE IF NOT EXISTS vocab_decks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  new_per_day INTEGER,
+  review_limit INTEGER,
+  desired_retention REAL,
+  card_directions TEXT NOT NULL DEFAULT 'forward',
+  learn_order TEXT,
+  review_order TEXT,
+  fsrs_params TEXT,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vocab_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  deck_id INTEGER NOT NULL,
+  guid TEXT NOT NULL UNIQUE,
+  word TEXT NOT NULL,
+  reading TEXT NOT NULL DEFAULT '',
+  meaning TEXT NOT NULL DEFAULT '',
+  example TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
+  image_ref TEXT,
+  audio_ref TEXT,
+  starred INTEGER NOT NULL DEFAULT 0,
+  manual_order INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_notes_deck ON vocab_notes(deck_id, manual_order, id);
+CREATE INDEX IF NOT EXISTS idx_vocab_notes_word ON vocab_notes(word);
+
+CREATE TABLE IF NOT EXISTS vocab_cards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  note_id INTEGER NOT NULL,
+  direction TEXT NOT NULL,
+  queue TEXT NOT NULL DEFAULT 'new',
+  state TEXT NOT NULL DEFAULT 'LEARNING',
+  step INTEGER,
+  stability REAL,
+  difficulty REAL,
+  due_ms INTEGER NOT NULL,
+  last_review_ms INTEGER,
+  reps INTEGER NOT NULL DEFAULT 0,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  leech INTEGER NOT NULL DEFAULT 0,
+  learned_day INTEGER,
+  buried_until_day INTEGER,
+  UNIQUE(note_id, direction)
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_cards_queue_due ON vocab_cards(queue, due_ms);
+CREATE INDEX IF NOT EXISTS idx_vocab_cards_note ON vocab_cards(note_id);
+
+CREATE TABLE IF NOT EXISTS vocab_review_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id INTEGER NOT NULL,
+  review_ms INTEGER NOT NULL,
+  rating INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  state_before TEXT NOT NULL,
+  optimizer_state INTEGER NOT NULL,
+  scheduled_ms INTEGER NOT NULL,
+  elapsed_ms INTEGER NOT NULL,
+  duration_ms INTEGER,
+  stability_after REAL,
+  difficulty_after REAL,
+  prev_card_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_log_card ON vocab_review_log(card_id, review_ms);
+CREATE INDEX IF NOT EXISTS idx_vocab_log_time ON vocab_review_log(review_ms);
+
+CREATE TABLE IF NOT EXISTS vocab_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  deck_id INTEGER,
+  day_index INTEGER NOT NULL,
+  started_ms INTEGER NOT NULL,
+  finished_ms INTEGER,
+  state_json TEXT NOT NULL
+);
+```
+
+## 附录 C：端口字段定义（Kotlin 片段，放在 `VocabPorts.kt`）
+
+```kotlin
+object VocabPorts {
+    val SESSION_FINISHED = OutputPortSpec(
+        portId = "session_finished",
+        displayName = "会话完成",
+        description = "一次学习或复习会话结束时发出",
+        fields = listOf(
+            PortFieldSpec("kind", "类型", PortFieldType.TEXT, required = true),
+            PortFieldSpec("cards", "卡片数", PortFieldType.INT, required = true),
+            PortFieldSpec("again_count", "重来次数", PortFieldType.INT),
+            PortFieldSpec("duration_sec", "用时（秒）", PortFieldType.INT),
+            PortFieldSpec("deck", "词书", PortFieldType.TEXT),
+        ),
+    )
+    val ADD_CARD = InputPortSpec(
+        portId = "add_card",
+        displayName = "添加生词",
+        description = "其他模块把一个生词投递到指定词书（默认「收件箱」）",
+        fields = listOf(
+            PortFieldSpec("word", "单词", PortFieldType.TEXT, required = true),
+            PortFieldSpec("meaning", "释义", PortFieldType.TEXT),
+            PortFieldSpec("reading", "读音", PortFieldType.TEXT),
+            PortFieldSpec("example", "例句", PortFieldType.TEXT),
+            PortFieldSpec("deck", "词书", PortFieldType.TEXT, defaultValue = PipeValue.Text("收件箱")),
+            PortFieldSpec("tags", "标签", PortFieldType.TEXT),
+        ),
+    )
+    // card_learned / daily_goal_reached / streak_updated / leech_detected / add_cards_text / adjust_daily_quota 同理
+}
+```
+
+## 附录 D：导出样例
+
+**Anki 文本（Basic）**
+
+```
+#separator:tab
+#html:true
+#notetype:Basic
+#deck:日语N2核心词
+#guid column:1
+#tags column:4
+#columns:guid	Front	Back	Tags
+kira_7d3f…	勉強 [べんきょう]	学习<br>毎日日本語を勉強します。	n2 verb
+```
+
+**复习日志 CSV（fsrs-optimizer）**
+
+```
+card_id,review_time,review_rating,review_state,review_duration
+1024,1764300000000,3,0,5200
+1024,1764480000000,3,2,3100
+```
+
+## 附录 E：交付物内如何复跑验证
+
+```bash
+# 0.（v0.2）一键验证：编译 plugin-api → -Werror 编译插件（含 Compose 页面）→ 运行 68 项测试
+#    需要 JDK 17、kotlinc 2.4.21、kotlin-compose-compiler-plugin-2.4.21.jar（非 embeddable）、
+#    JUnit / coroutines / okio / sqlite-jdbc / slf4j jar，以及 CMP material3-desktop 及传递依赖；细节见脚本头部注释。
+PLUGIN_API_SRC=<sky-app/plugin-api/src/main/kotlin> TOOLS=<jar 目录> COMPOSE_LIBS=<compose jar 目录> \
+  ./research/jvm-verification/run.sh
+#    预期输出末尾：OK (68 tests)
+
+# 1. 重新生成一致性向量（需要 Python 3.11 + py-fsrs）
+python3 -m venv venv && ./venv/bin/pip install fsrs
+./venv/bin/python research/gen_fsrs_vectors.py
+./venv/bin/python research/vectors_to_kotlin.py research/fsrs_conformance_fsrs6.json \
+  plugin-vocab/src/test/kotlin/dev/planetarium/sky/plugin/vocab/fsrs/FsrsConformanceVectors.kt
+
+# 2. 纯 Kotlin 层编译 + 测试（任意有 kotlinc 与 JUnit4 jar 的机器；本交付在 kotlinc 2.4.21 / JDK 17 下得到 OK (41 tests)）
+kotlinc -Werror -jvm-target 17 -cp junit-4.13.2.jar -d out \
+  plugin-vocab/src/main/kotlin/dev/planetarium/sky/plugin/vocab/{fsrs,session,compat,util,data}/*.kt \
+  plugin-vocab/src/test/kotlin/dev/planetarium/sky/plugin/vocab/{fsrs,session,compat,util}/*.kt
+java -cp out:junit-4.13.2.jar:hamcrest-core-1.3.jar:kotlin-stdlib.jar org.junit.runner.JUnitCore \
+  dev.planetarium.sky.plugin.vocab.fsrs.FsrsSchedulerConformanceTest \
+  dev.planetarium.sky.plugin.vocab.util.MiniJsonTest \
+  dev.planetarium.sky.plugin.vocab.session.DayIndexTest \
+  dev.planetarium.sky.plugin.vocab.session.LearnSessionEngineTest \
+  dev.planetarium.sky.plugin.vocab.session.ReviewQueueBuilderTest \
+  dev.planetarium.sky.plugin.vocab.compat.AnkiTextCodecTest \
+  dev.planetarium.sky.plugin.vocab.compat.OptimizerRevlogCsvTest
+
+# 3. 在 kira 仓库内（需要 Android SDK）
+cp -r plugin-vocab sky-app/plugins/
+cd sky-app && ./gradlew :plugins:plugin-vocab:testDebugUnitTest \
+  :plugins:plugin-vocab:checkPluginManifestPermissions :plugins:plugin-vocab:checkDebugPluginForbiddenApis
+```

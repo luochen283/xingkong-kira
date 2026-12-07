@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NATIONAL PLANETARIUM — Deep Sky Ticket</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 窗口级底层深空微星点 -->
+  <div class="ambient-space" aria-hidden="true"></div>
+
+  <!-- 共享 SVG 图标符号库 -->
+  <svg class="svg-icon-defs" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;">
+    <defs>
+      <symbol id="icon-starburst" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2.5v4.5M12 17v4.5M2.5 12H7M17 12h4.5" />
+        <path d="M12 7.2 13.4 10.6 16.8 12 13.4 13.4 12 16.8 10.6 13.4 7.2 12 10.6 10.6Z" />
+      </symbol>
+      <symbol id="icon-equatorial" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5" />
+        <ellipse cx="12" cy="12" rx="4" ry="8.5" />
+        <path d="M3.8 12h16.4M5.4 7.6h13.2M5.4 16.4h13.2" />
+      </symbol>
+      <symbol id="icon-nebula" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 12c0-1.6 1.4-2.8 3-2.5 2.2.4 3.4 2.8 2.6 5-1.1 3-4.6 4.4-7.6 3.2-3.7-1.5-5.3-5.9-3.6-9.5 1.8-3.8 6.4-5.5 10.2-3.9" />
+        <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="icon-compass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="7.5" />
+        <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+        <circle cx="12" cy="12" r="1.8" />
+      </symbol>
+      <symbol id="icon-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 2.8v2.4M12 18.8v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7" />
+      </symbol>
+      <symbol id="icon-milestone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 16.5 9.2 10.8 14.2 13.5 20 6.5" />
+        <circle cx="4" cy="16.5" r="1.6" fill="currentColor" />
+        <circle cx="9.2" cy="10.8" r="1.6" fill="currentColor" />
+        <circle cx="14.2" cy="13.5" r="1.6" fill="currentColor" />
+        <circle cx="20" cy="6.5" r="2.1" />
+      </symbol>
+      <symbol id="icon-telescope" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 11.2 18.2 5.4l2.3 5.2-14.7 4.4z" />
+        <path d="M10.8 13.4 8.2 20M12.6 12.8 15.8 20M11.6 13.1v6.4" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- 顶部快捷演示切换栏 -->
+  <nav class="state-demo-toolbar" aria-label="状态演示工具栏">
+    <button type="button" class="demo-btn active" data-state="half">
+      <span class="demo-dot"></span>半屏毛玻璃
+    </button>
+    <button type="button" class="demo-btn" data-state="full">
+      <span class="demo-dot"></span>高屏毛玻璃
+    </button>
+    <button type="button" class="demo-btn" data-state="stub">
+      <span class="demo-dot"></span>左滑副票目录
+    </button>
+    <button type="button" class="demo-btn" id="toggleTestContentBtn">
+      + 注入测试组件 (0)
+    </button>
+    <button type="button" class="demo-btn pulse-btn" id="triggerMeteorBtn">
+      ✦ 星象脉冲
+    </button>
+    <button type="button" class="demo-btn settings-pill-btn" id="openSettingsToolbarBtn">
+      ⚙ 目镜设置
+    </button>
+  </nav>
+
+  <!-- 移动端竖向门票固定高度舞台 -->
+  <main class="mobile-ticket-stage">
+    <section class="ticket-shell" id="ticketShell" aria-label="天文馆星空门票">
+      <!-- 动态外框描边 SVG -->
+      <svg id="ticketOuterBorderSvg" class="ticket-outer-border-svg" aria-hidden="true"></svg>
+
+      <!-- 左侧边缘手势右滑感应热区 -->
+      <div class="left-edge-swipe-zone" id="leftEdgeSwipeZone" title="右滑拉出副票目录">
+        <span class="edge-swipe-glow-bar"></span>
+      </div>
+
+      <!-- 第一层：可扩展双向卷轴星空画布 -->
+      <div class="sky-scroll-stage" id="skyScrollStage">
+        <canvas id="starfieldCanvas"></canvas>
+        <div class="scroll-axis-pill" id="scrollAxisHint">
+          <span id="scrollAxisModeLabel">VERTICAL SCROLL</span>
+          <strong id="scrollDeclinationText">DEC +45.3°</strong>
+        </div>
+      </div>
+
+      <!-- 第二层：顶部票面标题与准星装饰 -->
+      <header class="sky-hud-header">
+        <div class="planetarium-brand">
+          <h1>NATIONAL<br />PLANETARIUM</h1>
+          <p class="micro-label sub-motto">SEE MORE<br />BEYOND</p>
+        </div>
+        <div class="sky-hud-right">
+          <div class="hud-compass-deco" aria-hidden="true">
+            <svg><use href="#icon-compass"></use></svg>
+          </div>
+          <p class="micro-label right-align">THE UNIVERSE<br />ALWAYS WELCOMES</p>
+          <div class="ticket-serial">
+            TICKET NO.<br />NP-20250308-0017
+          </div>
+        </div>
+      </header>
+
+      <!-- 第三层：固定票面内的毛玻璃容器 -->
+      <section class="glass-sheet-wrapper" id="glassSheetWrapper" aria-label="观测毛玻璃面板">
+        <div class="glass-sheet-surface">
+          <!-- 顶部提拉手柄 -->
+          <div class="glass-pull-handle" id="glassPullHandle" role="slider" aria-label="上下拉动调节毛玻璃高度">
+            <span class="glass-pull-pill"></span>
+          </div>
+
+          <!-- 毛玻璃内部顶栏 -->
+          <div class="glass-integrated-header">
+            <div class="integrated-active-badge">
+              <span class="badge-svg-wrap" id="activeHeaderIcon">
+                <svg><use href="#icon-equatorial"></use></svg>
+              </span>
+              <span class="badge-colon">:</span>
+              <div class="badge-text-group">
+                <strong id="activeHeaderTitle">星系总览</strong>
+                <small id="activeHeaderCode">SEC-01 // γ Cyg · SADR</small>
+              </div>
+            </div>
+            <div class="header-horizon-line"></div>
+            <div class="integrated-header-actions">
+              <button type="button" class="integrated-compass-trigger" id="glassSettingsTrigger" title="望远镜目镜与插件设置" aria-label="望远镜目镜与插件设置">
+                <svg><use href="#icon-settings"></use></svg>
+              </button>
+              <button type="button" class="integrated-compass-trigger" id="lensLockBtn" title="校准星象并触发脉冲" aria-label="校准星象并触发脉冲">
+                <svg><use href="#icon-compass"></use></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- 蓝图网格舞台 & 擦雾望远镜目镜 -->
+          <div class="blueprint-panel-box" id="frostWipeStage">
+            <div class="blueprint-grid-texture"></div>
+            <div class="blueprint-crosses"></div>
+            <canvas id="wipedApertureCanvas"></canvas>
+            <div class="glass-content-FoldViewport">
+              <div class="glass-content-slot" id="glassContentSlot"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 主票底部微缩标语栏 -->
+        <footer class="main-footer-bar">
+          <div class="footer-left-motto">
+            FROM EARTH<br />TO A MORE CURIOUS TOMORROW
+          </div>
+          <div class="footer-right-tags">
+            EXPLORE<span>·</span>OBSERVE<span>·</span>BELONG
+          </div>
+        </footer>
+      </section>
+
+      <!-- 第四层：左侧倾斜齿孔副票 -->
+      <div class="stub-backdrop" id="stubBackdrop"></div>
+      <aside class="ticket-stub-drawer" id="ticketStubDrawer" aria-label="副票星表目录">
+        <svg id="stubPerforationSvg" class="stub-perforation-svg" aria-hidden="true"></svg>
+        <div class="stub-inner-content">
+          <div class="stub-top-header">
+            <div class="stub-brand-title">NATIONAL<br />PLANETARIUM</div>
+            <div class="stub-crosshair-deco" aria-hidden="true"></div>
+            <p class="micro-label stub-sub-label">A BRIGHTER<br />HUMANITY</p>
+          </div>
+
+          <div class="stub-menu-scroll">
+            <!-- SEC-01 星系总览（竖直卷轴主星图） -->
+            <div class="stub-nav-block expanded" data-block="sec-01">
+              <button type="button" class="stub-primary-item active"
+                      data-nav-id="sec-01"
+                      data-title="星系总览"
+                      data-code="SEC-01 // CYGNUS RIFT"
+                      data-icon="#icon-equatorial"
+                      data-chart="cygnus-main"
+                      data-scroll-y="0.22">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">星系总览</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">SEC-01</span>
+                  <span class="stub-chapter-chevron">▾</span>
+                </span>
+              </button>
+              <div class="stub-subitems-list">
+                <button type="button" class="stub-sub-slot"
+                        data-meta="α Cyg · DENEB"
+                        data-icon="#icon-starburst"
+                        data-chart="cygnus-main"
+                        data-scroll-y="0.04">
+                  <span class="sub-slot-icon"><svg><use href="#icon-starburst"></use></svg></span>
+                  <span class="sub-slot-main">
+                    <span class="sub-slot-name">天津四星域</span>
+                    <span class="sub-slot-sub">CELESTIAL POLE</span>
+                  </span>
+                  <span class="sub-slot-coord">α Cyg</span>
+                </button>
+                <button type="button" class="stub-sub-slot active"
+                        data-meta="γ Cyg · SADR"
+                        data-icon="#icon-equatorial"
+                        data-chart="cygnus-main"
+                        data-scroll-y="0.24">
+                  <span class="sub-slot-icon"><svg><use href="#icon-equatorial"></use></svg></span>
+                  <span class="sub-slot-main">
+                    <span class="sub-slot-name">天鹅座裂谷</span>
+                    <span class="sub-slot-sub">EQUATORIAL GRID</span>
+                  </span>
+                  <span class="sub-slot-coord">γ Cyg</span>
+                </button>
+                <button type="button" class="stub-sub-slot"
+                        data-meta="NGC7000 · NEBULA"
+                        data-icon="#icon-nebula"
+                        data-chart="cygnus-main"
+                        data-scroll-y="0.12">
+                  <span class="sub-slot-icon"><svg><use href="#icon-nebula"></use></svg></span>
+                  <span class="sub-slot-main">
+                    <span class="sub-slot-name">北美洲星云</span>
+                    <span class="sub-slot-sub">NEBULA CORE</span>
+                  </span>
+                  <span class="sub-slot-coord">NGC7000</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- SEC-02 星图探索（内置水平卷轴里程碑任务插件） -->
+            <div class="stub-nav-block" data-block="sec-02">
+              <button type="button" class="stub-primary-item"
+                      data-nav-id="sec-02"
+                      data-title="星图探索"
+                      data-code="SEC-02 // MILESTONE QUEST"
+                      data-icon="#icon-milestone"
+                      data-chart="milestone-quest"
+                      data-scroll-x="0.32">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">星图探索</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">SEC-02</span>
+                  <span class="stub-chapter-chevron">▾</span>
+                </span>
+              </button>
+              <div class="stub-subitems-list">
+                <button type="button" class="stub-sub-slot"
+                        data-meta="HORIZ // MILESTONE"
+                        data-icon="#icon-milestone"
+                        data-chart="milestone-quest"
+                        data-scroll-x="0.28">
+                  <span class="sub-slot-icon"><svg><use href="#icon-milestone"></use></svg></span>
+                  <span class="sub-slot-main">
+                    <span class="sub-slot-name">里程碑任务星图</span>
+                    <span class="sub-slot-sub">HORIZONTAL PLUGIN</span>
+                  </span>
+                  <span class="sub-slot-coord">H-AXIS</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- SEC-03 天体观测 -->
+            <div class="stub-nav-block" data-block="sec-03">
+              <button type="button" class="stub-primary-item"
+                      data-nav-id="sec-03"
+                      data-title="天体观测"
+                      data-code="SEC-03 // VEGA · α Lyr"
+                      data-icon="#icon-telescope"
+                      data-chart="cygnus-main"
+                      data-scroll-y="0.36">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">天体观测</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">SEC-03</span>
+                  <span class="stub-chapter-chevron">▾</span>
+                </span>
+              </button>
+              <div class="stub-subitems-list">
+                <button type="button" class="stub-sub-slot"
+                        data-meta="α Lyr · VEGA"
+                        data-icon="#icon-starburst"
+                        data-chart="cygnus-main"
+                        data-scroll-y="0.34">
+                  <span class="sub-slot-icon"><svg><use href="#icon-starburst"></use></svg></span>
+                  <span class="sub-slot-main">
+                    <span class="sub-slot-name">织女一观测轴</span>
+                    <span class="sub-slot-sub">LYRA MERIDIAN</span>
+                  </span>
+                  <span class="sub-slot-coord">α Lyr</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- SEC-04 观测记录 -->
+            <div class="stub-nav-block" data-block="sec-04">
+              <button type="button" class="stub-primary-item"
+                      data-nav-id="sec-04"
+                      data-title="观测记录"
+                      data-code="SEC-04 // ALTAIR · α Aql"
+                      data-icon="#icon-compass"
+                      data-chart="cygnus-main"
+                      data-scroll-y="0.62">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">观测记录</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">SEC-04</span>
+                  <span class="stub-chapter-chevron">▾</span>
+                </span>
+              </button>
+            </div>
+
+            <!-- SEC-05 知识库 -->
+            <div class="stub-nav-block" data-block="sec-05">
+              <button type="button" class="stub-primary-item"
+                      data-nav-id="sec-05"
+                      data-title="知识库"
+                      data-code="SEC-05 // DEEP ARCHIVE"
+                      data-icon="#icon-nebula"
+                      data-chart="cygnus-main"
+                      data-scroll-y="0.88">
+                <span class="stub-chapter-left">
+                  <span class="stub-chapter-diamond"></span>
+                  <span class="stub-chapter-title">知识库</span>
+                </span>
+                <span class="stub-chapter-right">
+                  <span class="stub-chapter-sec">SEC-05</span>
+                  <span class="stub-chapter-chevron">▾</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="stub-footer-meta">
+            <p class="micro-label">STARS CONNECT<br />US ALL</p>
+            <p class="micro-label stub-bottom-code">STARS CHART<br />NO. 2 ASTRAL CATALOGUE</p>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 第五层：望远镜目镜与星图插件设置面板 -->
+      <div class="settings-backdrop" id="settingsBackdrop" aria-hidden="true"></div>
+      <section class="settings-sheet-panel" id="settingsPanel" aria-label="目镜与星图插件设置" aria-hidden="true">
+        <div class="settings-sheet-head">
+          <div class="settings-title-group">
+            <span class="settings-icon-badge"><svg><use href="#icon-telescope"></use></svg></span>
+            <div>
+              <h2>望远镜目镜与星图设置</h2>
+              <p>EYEPIECE LENS // STELLAR PLUGIN ROUTING</p>
+            </div>
+          </div>
+          <button type="button" class="settings-close-btn" id="closeSettingsBtn" aria-label="关闭设置">✕</button>
+        </div>
+
+        <div class="settings-sheet-body">
+          <!-- 1. 擦玻璃目镜服务卡片行为 -->
+          <div class="settings-group">
+            <div class="settings-group-label">擦玻璃望远镜目镜模式</div>
+            <div class="settings-option-list" id="eyepieceModeOptions">
+              <button type="button" class="settings-option-card active" data-eyepiece-mode="rear-sky">
+                <div class="opt-head">
+                  <strong>透视后方主星图（默认）</strong>
+                  <span class="opt-tag">1:1 ALIGN</span>
+                </div>
+                <p>精准 1:1 透视毛玻璃正后方的主星空，消除双卷轴错位感。</p>
+              </button>
+              <button type="button" class="settings-option-card" data-eyepiece-mode="latest-milestone">
+                <div class="opt-head">
+                  <strong>擦一擦定位最新解锁星</strong>
+                  <span class="opt-tag">AUTO LOCK</span>
+                </div>
+                <p>将观察窗作为望远镜目镜，擦雾后自动锁定并聚焦最新解锁的里程碑恒星。</p>
+              </button>
+              <button type="button" class="settings-option-card" data-eyepiece-mode="plugin-chart">
+                <div class="opt-head">
+                  <strong>服务卡片 · 透视插件星图</strong>
+                  <span class="opt-tag">PLUGIN CARD</span>
+                </div>
+                <p>擦雾直接查看已装载的「里程碑任务星图」（支持水平滑动浏览任务星轨）。</p>
+              </button>
+            </div>
+          </div>
+
+          <!-- 2. 主画布星图与滑动方向切换（展示非硬编码水平/竖直卷轴） -->
+          <div class="settings-group">
+            <div class="settings-group-label">当前背景主星图（支持竖直 / 水平卷轴）</div>
+            <div class="settings-chart-pills" id="activeChartSelector"></div>
+          </div>
+
+          <!-- 3. 内置里程碑任务插件编排与 CSS 星等图例 -->
+          <div class="settings-group">
+            <div class="settings-group-head-row">
+              <span class="settings-group-label">里程碑任务插件 · 星点编排</span>
+              <button type="button" class="settings-mini-action" id="addMilestoneStarBtn">+ 新增里程碑星</button>
+            </div>
+            <div class="milestone-plugin-list" id="milestonePluginList"></div>
+          </div>
+
+          <!-- 4. 天文星等与光谱色库预览（纯 CSS 类渲染验证） -->
+          <div class="settings-group">
+            <div class="settings-group-label">CSS 星等与光谱色库（插件可直接复用）</div>
+            <div class="spectral-legend-grid">
+              <div class="spectral-swatch">
+                <span class="stellar-node" data-mag="1" data-spectral="champagne"></span>
+                <span>香槟 G/F · 重要恒星</span>
+              </div>
+              <div class="spectral-swatch">
+                <span class="stellar-node" data-mag="1" data-spectral="aurora"></span>
+                <span>极光 A · 索引锚点</span>
+              </div>
+              <div class="spectral-swatch">
+                <span class="stellar-node" data-mag="2" data-spectral="rigel"></span>
+                <span>参宿 B · 蓝白亮星</span>
+              </div>
+              <div class="spectral-swatch">
+                <span class="stellar-node" data-mag="2" data-spectral="amber"></span>
+                <span>琥珀 K · 巨星标记</span>
+              </div>
+              <div class="spectral-swatch">
+                <span class="stellar-node" data-mag="2" data-spectral="rose"></span>
+                <span>玫瑰 M · 星云核心</span>
+              </div>
+              <div class="spectral-swatch">
+                <span class="stellar-node" data-mag="5" data-spectral="frost"></span>
+                <span>纯白 5等 · 背景呼吸</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script src="./app.js" type="d21a11885e2e193a9b3776a6-text/javascript"></script>
+<script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="d21a11885e2e193a9b3776a6-|49" defer></script></body>
+</html>

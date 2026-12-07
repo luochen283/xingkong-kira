@@ -1,0 +1,28 @@
+title = "Planetarium Sky — Gitleaks Configuration (D-02)"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "android-keystore-password-literal"
+description = "Hardcoded Android signing storePassword or keyPassword string literal"
+regex = '''(?i)\b(?:storePassword|keyPassword|PLANETARIUM_KEYSTORE_PASSWORD|PLANETARIUM_KEY_PASSWORD)\s*(?:=|\.set\()\s*["']([^"'$\r\n]{6,})["']'''
+secretGroup = 1
+tags = ["android", "keystore", "secret"]
+
+[[rules]]
+id = "planetarium-api-or-signing-token"
+description = "Hardcoded Planetarium private token or test secret marker"
+regex = '''\b(sk_live_[0-9a-zA-Z]{16,}|ghp_[0-9a-zA-Z]{30,}|AKIA[0-9A-Z]{16}|PLANETARIUM_FAKE_SECRET_[0-9A-Za-z_]{12,})\b'''
+secretGroup = 1
+tags = ["secret", "token"]
+
+[allowlist]
+description = "Allow documentation placeholders without real credentials"
+paths = [
+  '''docs/INSTALL\.md$''',
+]
+regexes = [
+  '''CHANGE_ME_INTERACTIVELY''',
+  '''<YOUR_OFFLINE_PASSWORD>''',
+]

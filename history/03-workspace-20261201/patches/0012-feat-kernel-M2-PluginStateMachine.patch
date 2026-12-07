@@ -1,0 +1,749 @@
+From b90cbd1141956ba15973375e1e6c85615c9dbefd Mon Sep 17 00:00:00 2001
+From: refactor <a@b>
+Date: Mon, 30 Nov 2026 10:32:36 +0000
+Subject: [PATCH 12/13] =?UTF-8?q?feat(kernel):=20M2=20=E6=8A=BD=E5=8F=96?=
+ =?UTF-8?q?=20PluginStateMachine=20=E7=BA=AF=E5=87=BD=E6=95=B0=E6=A0=B8?=
+ =?UTF-8?q?=E5=BF=83=EF=BC=88=E5=8F=AA=E5=AE=9A=E4=B9=89=EF=BC=8C=E4=B8=8D?=
+ =?UTF-8?q?=E6=8E=A5=E7=BA=BF=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+PluginState 有 7 个状态，但合法迁移关系此前从未被声明过——它分散成
+PluginManager 里 15 处 record.state = X，每处挂着不同的 if 守卫。
+想知道「DATA_LOCKED 能不能直接回 ACTIVE」只能通读 1100 行。
+
+本 commit 把这些隐式规则显式化为一张 (状态, 事件) -> Transition 表。
+
+【零风险保证】PluginStateMachine 目前没有任何生产调用方（已精确核查：
+PluginStateMachine / LifecycleEvent. / LifecycleInput / Transition.* 在
+kernel|app|capabilities|plugins|build-logic 的生产代码中引用数均为 0）。
+删掉这两个文件，工程行为完全不变。真正接线是 M6 第 6.4 步的事。
+
+【建模边界】只回答「状态该变成什么」，不含任何副作用；
+stopping / stopFailed 这两个并发标志刻意排除在外——它们不是生命周期状态，
+而是「有操作在途」的瞬时标记，混进来会把并发语义带进纯函数层。
+
+【过程中收紧的两处】初版把 RegisterFailed / LazyRegisterFailed 建模为
+「任何状态 -> QUARANTINED」。回查调用点后收紧为「仅 REGISTERED」：
+- registerSinglePluginRecord 唯一调用点是 bootstrap(:327)，而 :318-325
+  跳过了 safeMode / DISABLED / UNINSTALLED / QUARANTINED / DATA_LOCKED
+- ensurePluginRegisteredLocked 的 :566 / :639 都紧跟在把状态设为 REGISTERED
+  之后，且带 record.instance == null 守卫
+放宽虽是安全超集，但会丢掉「调用点用错了」的检测能力。
+
+【澄清 Reject 语义】现有实现里绝大多数「拒绝」是幂等静默返回而非异常
+（setPluginEnabled 对 ACTIVE 是 return@withLock，uninstall 对已卸载是
+return false）。已在 KDoc 写明：Reject = 保持原状态并按原约定返回，
+不得当成错误处理——M6 接线时搞错会把一批正常幂等调用变成故障。
+
+【等价性测试】PluginStateMachineEquivalenceTest 14 个用例，每条对应
+PluginManager.kt 的具体行号；含 7 状态 × 16 事件 × hasInstance = 224
+组合的穷举守卫，新增枚举项忘补规则会立刻变红。
+M6 接线前必须全绿，接线后依然必须全绿；若接线后变红，回滚接线而不是改断言。
+
+附：本次核对发现我此前「17 处散落赋值」的说法不准确——精确区分后是
+15 处赋值 + 1 处构造，其余 7 处是读取/守卫。
+---
+ .../sky/kernel/PluginStateMachine.kt          | 288 +++++++++++++
+ .../PluginStateMachineEquivalenceTest.kt      | 393 ++++++++++++++++++
+ 2 files changed, 681 insertions(+)
+ create mode 100644 kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginStateMachine.kt
+ create mode 100644 kernel/src/test/kotlin/dev/planetarium/sky/kernel/PluginStateMachineEquivalenceTest.kt
+
+diff --git a/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginStateMachine.kt b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginStateMachine.kt
+new file mode 100644
+index 0000000..a0e8175
+--- /dev/null
++++ b/kernel/src/main/kotlin/dev/planetarium/sky/kernel/PluginStateMachine.kt
+@@ -0,0 +1,288 @@
++package dev.planetarium.sky.kernel
++
++import dev.planetarium.sky.pluginapi.PluginState
++
++// ==============================================================================
++// M2 — 插件生命周期状态机（纯函数核心）
++// ==============================================================================
++
++/**
++ * 触发状态迁移的事件。
++ *
++ * 每个事件对应 `PluginManager` 中一处**实际发生**的状态赋值点。
++ * 枚举项的注释标注了它在 `PluginManager.kt` 中的来源行（基线 0.8.0 / versionCode 13）。
++ */
++enum class LifecycleEvent {
++    /** `bootstrap()` 建档。目标状态由 [PluginStateMachine.initialState] 单独计算。 */
++    Bootstrap,
++
++    /** `activatePlugin()` 实例化失败（`PluginManager.kt:359`）。 */
++    InstantiationFailed,
++
++    /** `activatePlugin()` 检测到数据降级（`:392`）。 */
++    DowngradeDetectedOnActivate,
++
++    /** `activatePlugin()` 激活成功（`:436`）。 */
++    ActivateSucceeded,
++
++    /** `activatePlugin()` 的 `activate()` 或迁移抛出（`:448`）。 */
++    ActivateFailed,
++
++    /** `runStopOperation` 的停止操作本身失败（`:497`）。同时置 `stopFailed`。 */
++    StopOperationFailed,
++
++    /** `deactivatePlugin()` 正常停用（`:521`）。 */
++    Deactivate,
++
++    /** `setPluginEnabled(false)`（`:544`）。目标状态依赖停用前的状态。 */
++    Disable,
++
++    /** `setPluginEnabled(true)`（`:564`）。目标状态依赖是否已有实例。 */
++    Enable,
++
++    /** `uninstallPlugin()`（`:599`）。 */
++    Uninstall,
++
++    /** `reinstallPlugin()` 且检测到数据降级（`:634`）。 */
++    ReinstallIntoDowngradeLock,
++
++    /** `reinstallPlugin()` 正常重装（`:637`）。 */
++    Reinstall,
++
++    /** `quarantinePlugin()`（`:663`）。 */
++    Quarantine,
++
++    /** `lockPluginData()`（`:680`）。 */
++    LockData,
++
++    /** `registerSinglePluginRecord()` 的 `register()` 抛出（`:928`）。 */
++    RegisterFailed,
++
++    /** `ensurePluginRegisteredLocked()` 惰性实例化失败（`:957`）。 */
++    LazyRegisterFailed,
++}
++
++/**
++ * 迁移事件携带的上下文。只放**影响目标状态**的字段，不放副作用相关的东西。
++ *
++ * @property hasInstance 记录中是否已持有插件实例。仅 [LifecycleEvent.Enable] 用到。
++ * @property dataDowngraded 本地数据版本是否高于代码版本。仅重装与引导路径用到。
++ */
++data class LifecycleInput(
++    val hasInstance: Boolean = false,
++    val dataDowngraded: Boolean = false,
++)
++
++/**
++ * 迁移结果。
++ *
++ * ## [Reject] 不等于「出错」
++ *
++ * 现有实现里绝大多数「拒绝」是**幂等静默返回**，不是异常：
++ * - `setPluginEnabled(true)` 对 ACTIVE 插件是 `return@withLock`（注释写明
++ *   「must not create a second live session」）
++ * - `uninstallPlugin` 对已卸载插件是 `return false`
++ * - `activatePlugin` 对 DISABLED 插件是 `return false`
++ *
++ * 所以 [Reject] 的正确处理方式是**保持原状态、按原调用约定返回**
++ * （`false` / `Unit` / 幂等 `true`），**不是**抛异常或记 ERROR 日志。
++ * [Reject.reason] 只用于诊断与测试断言。
++ *
++ * M6 接线时如果把 [Reject] 当成错误处理，会把一批正常的幂等调用变成故障。
++ */
++sealed interface Transition {
++    /** 允许迁移到 [to]。[to] 等于当前状态时表示幂等（不是错误）。 */
++    data class Allow(val to: PluginState) : Transition
++
++    /** 不发生迁移。调用方保持原状态不变，按原有调用约定返回。 */
++    data class Reject(val reason: String) : Transition
++}
++
++/**
++ * 插件生命周期状态迁移的**单一事实源**。
++ *
++ * ## 这个类解决什么问题
++ *
++ * `PluginState` 定义了 7 个状态，但合法迁移关系此前**从未在任何地方被声明**。
++ * 它分散成 `PluginManager` 里 15 处 `record.state = X`，每处前面挂着不同的
++ * `if` 守卫。想知道「`DATA_LOCKED` 能不能直接回到 `ACTIVE`」，只能通读 1100 行。
++ *
++ * ## 当前状态：只定义，不接线
++ *
++ * **本类目前没有任何生产调用方。** 这是刻意的：
++ * M2 阶段只负责把隐式规则显式化，并用 [PluginStateMachineEquivalenceTest]
++ * 证明它与现有 15 处赋值逐条等价；真正切换调用方是 M6 第 6.4 步的事。
++ *
++ * 这样 M2 本身零风险——删掉这个文件，工程行为完全不变。
++ *
++ * ## 建模边界
++ *
++ * 本类**只回答「状态该变成什么」**，不负责：
++ * - 任何副作用（停用、资源释放、持久化、快照发布）
++ * - `stopping` / `stopFailed` 这两个**并发标志**
++ *   它们不是生命周期状态，而是「有操作在途」的瞬时标记，由 `runStopOperation`
++ *   独立维护。把它们混进状态机会把并发语义带进纯函数层。
++ * - `lastError` 文案
++ */
++object PluginStateMachine {
++
++    /**
++     * `bootstrap()` 建档时的初始状态（对应 `PluginManager.kt:298-304`）。
++     *
++     * 判定顺序是有意义的：卸载 > 隔离 > 停用 > 数据降级 > 正常。
++     * 例如一个既被卸载又被隔离的插件应当显示为 `UNINSTALLED`。
++     */
++    fun initialState(
++        isUninstalled: Boolean,
++        isQuarantined: Boolean,
++        isDisabled: Boolean,
++        dataDowngraded: Boolean,
++    ): PluginState = when {
++        isUninstalled -> PluginState.UNINSTALLED
++        isQuarantined -> PluginState.QUARANTINED
++        isDisabled -> PluginState.DISABLED
++        dataDowngraded -> PluginState.DATA_LOCKED
++        else -> PluginState.REGISTERED
++    }
++
++    /**
++     * 计算一次状态迁移。
++     *
++     * @param from 当前状态
++     * @param event 触发事件
++     * @param input 影响目标状态的上下文
++     */
++    fun next(
++        from: PluginState,
++        event: LifecycleEvent,
++        input: LifecycleInput = LifecycleInput(),
++    ): Transition = when (event) {
++        // ---- 引导 ----
++        LifecycleEvent.Bootstrap ->
++            Transition.Reject("Bootstrap 的目标状态由 initialState() 计算，不走 next()")
++
++        // ---- 激活路径：只有 REGISTERED / INACTIVE 可进入 ----
++        // 对应 activatePlugin 的入口 when：ACTIVE 幂等返回 true，
++        // DISABLED/UNINSTALLED/QUARANTINED/DATA_LOCKED 直接返回 false。
++        LifecycleEvent.ActivateSucceeded -> when (from) {
++            PluginState.REGISTERED, PluginState.INACTIVE -> Transition.Allow(PluginState.ACTIVE)
++            PluginState.ACTIVE -> Transition.Allow(PluginState.ACTIVE) // 幂等
++            else -> Transition.Reject("只有 REGISTERED / INACTIVE 可被激活，当前为 $from")
++        }
++
++        LifecycleEvent.InstantiationFailed,
++        LifecycleEvent.ActivateFailed,
++        -> when (from) {
++            PluginState.REGISTERED, PluginState.INACTIVE ->
++                Transition.Allow(PluginState.QUARANTINED)
++            else -> Transition.Reject("激活失败只可能发生在 REGISTERED / INACTIVE，当前为 $from")
++        }
++
++        LifecycleEvent.DowngradeDetectedOnActivate -> when (from) {
++            PluginState.REGISTERED, PluginState.INACTIVE ->
++                Transition.Allow(PluginState.DATA_LOCKED)
++            else -> Transition.Reject("降级检测发生在激活路径上，当前为 $from")
++        }
++
++        // ---- 停用 ----
++        LifecycleEvent.Deactivate -> when (from) {
++            PluginState.ACTIVE -> Transition.Allow(PluginState.INACTIVE)
++            else -> Transition.Reject("只有 ACTIVE 可被停用，当前为 $from")
++        }
++
++        // ---- 启用 / 禁用 ----
++        // 停用时保留 QUARANTINED / DATA_LOCKED：这两个状态表达的是「有问题」，
++        // 不能被一次普通的禁用操作掩盖掉。
++        LifecycleEvent.Disable -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Reject("已卸载的插件不可再禁用")
++            PluginState.QUARANTINED -> Transition.Allow(PluginState.QUARANTINED)
++            PluginState.DATA_LOCKED -> Transition.Allow(PluginState.DATA_LOCKED)
++            else -> Transition.Allow(PluginState.DISABLED)
++        }
++
++        LifecycleEvent.Enable -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Reject("已卸载的插件需走重装而非启用")
++            PluginState.DATA_LOCKED -> Transition.Reject("数据锁定状态需先解决降级问题")
++            PluginState.ACTIVE -> Transition.Reject("已激活的插件不得重复启用，避免产生第二个会话")
++            else -> Transition.Allow(
++                if (input.hasInstance) PluginState.INACTIVE else PluginState.REGISTERED,
++            )
++        }
++
++        // ---- 卸载 / 重装 ----
++        LifecycleEvent.Uninstall -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Reject("已经是卸载状态")
++            else -> Transition.Allow(PluginState.UNINSTALLED)
++        }
++
++        LifecycleEvent.Reinstall -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Allow(PluginState.REGISTERED)
++            else -> Transition.Reject("只有 UNINSTALLED 可被重装，当前为 $from")
++        }
++
++        LifecycleEvent.ReinstallIntoDowngradeLock -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Allow(PluginState.DATA_LOCKED)
++            else -> Transition.Reject("只有 UNINSTALLED 可被重装，当前为 $from")
++        }
++
++        // ---- 隔离 / 数据锁定：除已卸载外任何状态都可进入 ----
++        LifecycleEvent.Quarantine -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Reject("已卸载的插件不再隔离")
++            else -> Transition.Allow(PluginState.QUARANTINED)
++        }
++
++        LifecycleEvent.LockData -> when (from) {
++            PluginState.UNINSTALLED -> Transition.Reject("已卸载的插件不再锁定数据")
++            else -> Transition.Allow(PluginState.DATA_LOCKED)
++        }
++
++        // ---- 停止操作本身失败：资源状态未知，强制锁定 ----
++        // 这是兜底路径，任何状态都可能走到，包括 UNINSTALLED
++        // （卸载过程中 hardStop 抛出）。
++        LifecycleEvent.StopOperationFailed -> Transition.Allow(PluginState.DATA_LOCKED)
++
++        // ---- 注册期失败 ----
++        // 这两个事件的来源受调用点约束，不是任何状态都能产生：
++        //
++        // RegisterFailed 来自 registerSinglePluginRecord，唯一调用点是 bootstrap（:327），
++        // 而 :318-325 明确跳过了 safeMode / DISABLED / UNINSTALLED / QUARANTINED /
++        // DATA_LOCKED，所以它只可能在 REGISTERED 上发生。
++        //
++        // LazyRegisterFailed 来自 ensurePluginRegisteredLocked，两个调用点
++        // （:566 启用路径、:639 重装路径）都紧跟在把状态设为 REGISTERED 之后，
++        // 且都带 `record.instance == null` 守卫 —— 有实例时不会进入。
++        // 因此它也只可能在 REGISTERED 上发生。
++        //
++        // 这里如实建模而不是放宽成「任何状态」：放宽虽然是安全的超集，
++        // 但会让 M6 接线时失去「调用点用错了」的检测能力。
++        LifecycleEvent.RegisterFailed,
++        LifecycleEvent.LazyRegisterFailed,
++        -> when (from) {
++            PluginState.REGISTERED -> Transition.Allow(PluginState.QUARANTINED)
++            else -> Transition.Reject(
++                "注册失败只可能发生在 REGISTERED（bootstrap 与惰性注册路径都受此约束），当前为 $from",
++            )
++        }
++    }
++
++    /**
++     * 该状态下插件是否持有活跃会话（上下文、协程作用域、已注册的屏幕闭包）。
++     *
++     * 用于判断是否需要走 `teardownActiveLocked`。
++     */
++    fun holdsLiveSession(state: PluginState): Boolean = state == PluginState.ACTIVE
++
++    /**
++     * 该状态是否对用户表达「出了问题，需要人工处理」。
++     *
++     * 这类状态不会被普通的启用/禁用操作覆盖（见 [LifecycleEvent.Disable]）。
++     */
++    fun isFaultState(state: PluginState): Boolean =
++        state == PluginState.QUARANTINED || state == PluginState.DATA_LOCKED
++
++    /**
++     * 该状态下插件是否可被激活。对应 `activatePlugin` 的入口 `when`。
++     */
++    fun isActivatable(state: PluginState): Boolean =
++        state == PluginState.REGISTERED || state == PluginState.INACTIVE
++}
+diff --git a/kernel/src/test/kotlin/dev/planetarium/sky/kernel/PluginStateMachineEquivalenceTest.kt b/kernel/src/test/kotlin/dev/planetarium/sky/kernel/PluginStateMachineEquivalenceTest.kt
+new file mode 100644
+index 0000000..f0fcfb5
+--- /dev/null
++++ b/kernel/src/test/kotlin/dev/planetarium/sky/kernel/PluginStateMachineEquivalenceTest.kt
+@@ -0,0 +1,393 @@
++package dev.planetarium.sky.kernel
++
++import dev.planetarium.sky.pluginapi.PluginState
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * M2 — [PluginStateMachine] 与 `PluginManager` 现有 15 处散落赋值的**等价性证明**。
++ *
++ * ## 这个测试的定位
++ *
++ * [PluginStateMachine] 目前**没有生产调用方**，所以它不可能"坏掉运行时"。
++ * 它唯一的风险是：**写错了规则，然后 M6 第 6.4 步照着它接线，悄悄改变行为。**
++ *
++ * 本测试就是防这个的。每个 `expect*` 用例都直接对应 `PluginManager.kt` 中
++ * 一处实际赋值（注释里标了行号，基线 0.8.0 / versionCode 13）。
++ *
++ * **M6 接线前，这个文件必须全绿；接线后，它依然必须全绿。**
++ * 如果接线后某条变红，说明接线改变了行为，应当回滚接线而不是改这里。
++ *
++ * ## 为什么用穷举而不是抽样
++ *
++ * 7 个状态 × 16 个事件 = 112 种组合。全部列出来的好处是：
++ * 新增状态或事件时，[every state and event pair is covered] 会立刻变红，
++ * 强制作者补齐规则，而不是让新组合落进某个 `else` 分支里被静默吞掉。
++ */
++class PluginStateMachineEquivalenceTest {
++
++    private val allStates = PluginState.entries.toList()
++    private val allEvents = LifecycleEvent.entries.toList()
++
++    private fun allow(
++        from: PluginState,
++        event: LifecycleEvent,
++        input: LifecycleInput = LifecycleInput(),
++    ): PluginState {
++        val t = PluginStateMachine.next(from, event, input)
++        assertTrue("期望 $from + $event 允许迁移，实际被拒：$t", t is Transition.Allow)
++        return (t as Transition.Allow).to
++    }
++
++    private fun reject(
++        from: PluginState,
++        event: LifecycleEvent,
++        input: LifecycleInput = LifecycleInput(),
++    ) {
++        val t = PluginStateMachine.next(from, event, input)
++        assertTrue("期望 $from + $event 被拒，实际允许迁移到 $t", t is Transition.Reject)
++    }
++
++    // ==========================================================================
++    // 1. bootstrap() 建档 —— 对应 PluginManager.kt:298-304
++    // ==========================================================================
++
++    @Test
++    fun `initial state priority matches bootstrap`() {
++        // 判定顺序：卸载 > 隔离 > 停用 > 数据降级 > 正常
++        assertEquals(
++            PluginState.UNINSTALLED,
++            PluginStateMachine.initialState(
++                isUninstalled = true, isQuarantined = true, isDisabled = true, dataDowngraded = true,
++            ),
++        )
++        assertEquals(
++            PluginState.QUARANTINED,
++            PluginStateMachine.initialState(
++                isUninstalled = false, isQuarantined = true, isDisabled = true, dataDowngraded = true,
++            ),
++        )
++        assertEquals(
++            PluginState.DISABLED,
++            PluginStateMachine.initialState(
++                isUninstalled = false, isQuarantined = false, isDisabled = true, dataDowngraded = true,
++            ),
++        )
++        assertEquals(
++            PluginState.DATA_LOCKED,
++            PluginStateMachine.initialState(
++                isUninstalled = false, isQuarantined = false, isDisabled = false, dataDowngraded = true,
++            ),
++        )
++        assertEquals(
++            PluginState.REGISTERED,
++            PluginStateMachine.initialState(
++                isUninstalled = false, isQuarantined = false, isDisabled = false, dataDowngraded = false,
++            ),
++        )
++    }
++
++    @Test
++    fun `bootstrap event is not routed through next`() {
++        for (s in allStates) {
++            reject(s, LifecycleEvent.Bootstrap)
++        }
++    }
++
++    // ==========================================================================
++    // 2. 激活路径 —— 对应 activatePlugin 的入口 when（:340-346）与 :359 / :392 / :436 / :448
++    // ==========================================================================
++
++    @Test
++    fun `only REGISTERED and INACTIVE are activatable`() {
++        // 直接对应 activatePlugin 的入口 when 分支
++        assertTrue(PluginStateMachine.isActivatable(PluginState.REGISTERED))
++        assertTrue(PluginStateMachine.isActivatable(PluginState.INACTIVE))
++        assertFalse(PluginStateMachine.isActivatable(PluginState.ACTIVE))
++        assertFalse(PluginStateMachine.isActivatable(PluginState.DISABLED))
++        assertFalse(PluginStateMachine.isActivatable(PluginState.UNINSTALLED))
++        assertFalse(PluginStateMachine.isActivatable(PluginState.QUARANTINED))
++        assertFalse(PluginStateMachine.isActivatable(PluginState.DATA_LOCKED))
++    }
++
++    @Test
++    fun `activate succeeded goes to ACTIVE and is idempotent`() {
++        // PluginManager.kt:436
++        assertEquals(PluginState.ACTIVE, allow(PluginState.REGISTERED, LifecycleEvent.ActivateSucceeded))
++        assertEquals(PluginState.ACTIVE, allow(PluginState.INACTIVE, LifecycleEvent.ActivateSucceeded))
++        // 入口 when 中 ACTIVE 直接 `-> true`，是幂等而非错误
++        assertEquals(PluginState.ACTIVE, allow(PluginState.ACTIVE, LifecycleEvent.ActivateSucceeded))
++
++        for (s in listOf(
++            PluginState.DISABLED, PluginState.UNINSTALLED,
++            PluginState.QUARANTINED, PluginState.DATA_LOCKED,
++        )) {
++            reject(s, LifecycleEvent.ActivateSucceeded)
++        }
++    }
++
++    @Test
++    fun `instantiation and activate failures quarantine`() {
++        // PluginManager.kt:359（实例化失败）与 :448（activate/迁移抛出）
++        for (e in listOf(LifecycleEvent.InstantiationFailed, LifecycleEvent.ActivateFailed)) {
++            assertEquals(PluginState.QUARANTINED, allow(PluginState.REGISTERED, e))
++            assertEquals(PluginState.QUARANTINED, allow(PluginState.INACTIVE, e))
++            // 这两个事件只可能从激活路径上产生
++            for (s in allStates - setOf(PluginState.REGISTERED, PluginState.INACTIVE)) {
++                reject(s, e)
++            }
++        }
++    }
++
++    @Test
++    fun `downgrade detected during activation locks data`() {
++        // PluginManager.kt:392
++        assertEquals(
++            PluginState.DATA_LOCKED,
++            allow(PluginState.REGISTERED, LifecycleEvent.DowngradeDetectedOnActivate),
++        )
++        assertEquals(
++            PluginState.DATA_LOCKED,
++            allow(PluginState.INACTIVE, LifecycleEvent.DowngradeDetectedOnActivate),
++        )
++    }
++
++    // ==========================================================================
++    // 3. 停用 —— 对应 deactivatePlugin（:519-521）
++    // ==========================================================================
++
++    @Test
++    fun `only ACTIVE can be deactivated`() {
++        // :519 `if (record.state != PluginState.ACTIVE) return false`
++        assertEquals(PluginState.INACTIVE, allow(PluginState.ACTIVE, LifecycleEvent.Deactivate))
++        for (s in allStates - PluginState.ACTIVE) {
++            reject(s, LifecycleEvent.Deactivate)
++        }
++    }
++
++    // ==========================================================================
++    // 4. 启用 / 禁用 —— 对应 setPluginEnabled（:538-564）
++    // ==========================================================================
++
++    @Test
++    fun `disable preserves fault states`() {
++        // :544 when(priorState) { QUARANTINED -> QUARANTINED; DATA_LOCKED -> DATA_LOCKED; else -> DISABLED }
++        assertEquals(PluginState.QUARANTINED, allow(PluginState.QUARANTINED, LifecycleEvent.Disable))
++        assertEquals(PluginState.DATA_LOCKED, allow(PluginState.DATA_LOCKED, LifecycleEvent.Disable))
++
++        for (s in listOf(
++            PluginState.REGISTERED, PluginState.ACTIVE,
++            PluginState.INACTIVE, PluginState.DISABLED,
++        )) {
++            assertEquals(
++                "禁用非故障状态应当落到 DISABLED（from=$s）",
++                PluginState.DISABLED,
++                allow(s, LifecycleEvent.Disable),
++            )
++        }
++        // :538 `if (record.state != PluginState.UNINSTALLED)`
++        reject(PluginState.UNINSTALLED, LifecycleEvent.Disable)
++    }
++
++    @Test
++    fun `enable depends on whether an instance already exists`() {
++        // :564 `record.state = if (record.instance != null) INACTIVE else REGISTERED`
++        for (s in listOf(PluginState.DISABLED, PluginState.QUARANTINED, PluginState.REGISTERED, PluginState.INACTIVE)) {
++            assertEquals(
++                "已有实例时启用应落到 INACTIVE（from=$s）",
++                PluginState.INACTIVE,
++                allow(s, LifecycleEvent.Enable, LifecycleInput(hasInstance = true)),
++            )
++            assertEquals(
++                "无实例时启用应落到 REGISTERED（from=$s）",
++                PluginState.REGISTERED,
++                allow(s, LifecycleEvent.Enable, LifecycleInput(hasInstance = false)),
++            )
++        }
++    }
++
++    @Test
++    fun `enable is rejected for uninstalled data-locked and already active`() {
++        // :556-559 的三条守卫
++        reject(PluginState.UNINSTALLED, LifecycleEvent.Enable)
++        reject(PluginState.DATA_LOCKED, LifecycleEvent.Enable)
++        reject(PluginState.ACTIVE, LifecycleEvent.Enable)
++    }
++
++    // ==========================================================================
++    // 5. 卸载 / 重装 —— 对应 uninstallPlugin（:586/:599）与 reinstallPlugin（:623/:634/:637）
++    // ==========================================================================
++
++    @Test
++    fun `uninstall from any state except already uninstalled`() {
++        for (s in allStates - PluginState.UNINSTALLED) {
++            assertEquals(PluginState.UNINSTALLED, allow(s, LifecycleEvent.Uninstall))
++        }
++        // :586 `if (record.state == UNINSTALLED) return false`
++        reject(PluginState.UNINSTALLED, LifecycleEvent.Uninstall)
++    }
++
++    @Test
++    fun `reinstall only from uninstalled and branches on downgrade`() {
++        // :623 `if (record.state != UNINSTALLED) return false`
++        assertEquals(PluginState.REGISTERED, allow(PluginState.UNINSTALLED, LifecycleEvent.Reinstall))
++        assertEquals(
++            PluginState.DATA_LOCKED,
++            allow(PluginState.UNINSTALLED, LifecycleEvent.ReinstallIntoDowngradeLock),
++        )
++        for (s in allStates - PluginState.UNINSTALLED) {
++            reject(s, LifecycleEvent.Reinstall)
++            reject(s, LifecycleEvent.ReinstallIntoDowngradeLock)
++        }
++    }
++
++    // ==========================================================================
++    // 6. 隔离 / 数据锁定 —— 对应 quarantinePlugin（:654/:663）与 lockPluginData（:678/:680）
++    // ==========================================================================
++
++    @Test
++    fun `quarantine and lockData apply to every state except uninstalled`() {
++        for (s in allStates - PluginState.UNINSTALLED) {
++            assertEquals(PluginState.QUARANTINED, allow(s, LifecycleEvent.Quarantine))
++            assertEquals(PluginState.DATA_LOCKED, allow(s, LifecycleEvent.LockData))
++        }
++        // :654 `if (record.state == UNINSTALLED) return`
++        // :678 `if (record.state != UNINSTALLED)`
++        reject(PluginState.UNINSTALLED, LifecycleEvent.Quarantine)
++        reject(PluginState.UNINSTALLED, LifecycleEvent.LockData)
++    }
++
++    // ==========================================================================
++    // 7. 兜底路径 —— 对应 runStopOperation 的 catch（:496-497）与注册失败（:928/:957）
++    // ==========================================================================
++
++    @Test
++    fun `stop operation failure locks data from any state including uninstalled`() {
++        // :497 在 catch 里无条件赋值，没有任何状态守卫。
++        // UNINSTALLED 也可能走到这里——卸载过程中 hardStopPluginLocked 抛出。
++        for (s in allStates) {
++            assertEquals(
++                "停止失败是兜底路径，任何状态都应当锁定（from=$s）",
++                PluginState.DATA_LOCKED,
++                allow(s, LifecycleEvent.StopOperationFailed),
++            )
++        }
++    }
++
++    @Test
++    fun `register failures are only reachable from REGISTERED`() {
++        // :928 与 :957 的赋值语句本身无状态守卫，但**调用点**受约束：
++        //
++        // registerSinglePluginRecord 唯一调用点是 bootstrap(:327)，
++        // 而 :318-325 跳过了 safeMode / DISABLED / UNINSTALLED / QUARANTINED /
++        // DATA_LOCKED —— 只有 REGISTERED 会走到。
++        //
++        // ensurePluginRegisteredLocked 的两个调用点（:566 / :639）都紧跟在
++        // 把状态设为 REGISTERED 之后，且带 `record.instance == null` 守卫。
++        //
++        // 状态机如实反映这个约束，而不是放宽成「任何状态」——
++        // 放宽是安全的超集，但会丢掉「调用点用错了」的检测能力。
++        for (e in listOf(LifecycleEvent.RegisterFailed, LifecycleEvent.LazyRegisterFailed)) {
++            assertEquals(PluginState.QUARANTINED, allow(PluginState.REGISTERED, e))
++            for (s in allStates - PluginState.REGISTERED) {
++                reject(s, e)
++            }
++        }
++    }
++
++    // ==========================================================================
++    // 8. 辅助谓词
++    // ==========================================================================
++
++    @Test
++    fun `holdsLiveSession is true only for ACTIVE`() {
++        // 对应 hardStopPluginLocked:1022 `if (record.state == ACTIVE) teardownActiveLocked(...)`
++        for (s in allStates) {
++            assertEquals(s == PluginState.ACTIVE, PluginStateMachine.holdsLiveSession(s))
++        }
++    }
++
++    @Test
++    fun `isFaultState matches the states disable must preserve`() {
++        for (s in allStates) {
++            val expected = s == PluginState.QUARANTINED || s == PluginState.DATA_LOCKED
++            assertEquals(expected, PluginStateMachine.isFaultState(s))
++            // 与 Disable 规则交叉验证：故障态必须被保留
++            if (s != PluginState.UNINSTALLED) {
++                val landed = allow(s, LifecycleEvent.Disable)
++                if (expected) {
++                    assertEquals("故障态不得被禁用操作掩盖（$s）", s, landed)
++                } else {
++                    assertEquals(PluginState.DISABLED, landed)
++                }
++            }
++        }
++    }
++
++    // ==========================================================================
++    // 9. 穷举守卫：新增状态或事件时强制补规则
++    // ==========================================================================
++
++    @Test
++    fun `every state and event pair is covered`() {
++        // 7 状态 × 16 事件 = 112 组合，逐一调用确保不抛异常且结果有定义。
++        // 新增枚举项时若忘了补规则，Kotlin 的 when 穷尽检查会先在编译期拦住；
++        // 这里再兜一层运行期保证。
++        var allowCount = 0
++        var rejectCount = 0
++        for (s in allStates) {
++            for (e in allEvents) {
++                for (hasInstance in listOf(true, false)) {
++                    when (PluginStateMachine.next(s, e, LifecycleInput(hasInstance = hasInstance))) {
++                        is Transition.Allow -> allowCount++
++                        is Transition.Reject -> rejectCount++
++                    }
++                }
++            }
++        }
++        assertEquals(
++            "组合总数应为 状态 × 事件 × hasInstance",
++            allStates.size * allEvents.size * 2,
++            allowCount + rejectCount,
++        )
++        assertTrue("应当存在被拒绝的组合，否则说明守卫全失效了", rejectCount > 0)
++        assertTrue("应当存在被允许的组合", allowCount > 0)
++    }
++
++    @Test
++    fun `transitions never land on an undefined state`() {
++        for (s in allStates) {
++            for (e in allEvents) {
++                val t = PluginStateMachine.next(s, e)
++                if (t is Transition.Allow) {
++                    assertTrue(
++                        "迁移目标必须是 PluginState 的合法取值：$s + $e -> ${t.to}",
++                        t.to in allStates,
++                    )
++                }
++            }
++        }
++    }
++
++    @Test
++    fun `fault states are only escapable through explicit recovery paths`() {
++        // 这是一条**设计约束**，不是从现有代码推导的：
++        // 从 QUARANTINED / DATA_LOCKED 出来，只允许走
++        // 启用（解除隔离）、卸载、或另一个故障事件。
++        // 特别是：不得直接 ActivateSucceeded。
++        for (fault in listOf(PluginState.QUARANTINED, PluginState.DATA_LOCKED)) {
++            reject(fault, LifecycleEvent.ActivateSucceeded)
++            reject(fault, LifecycleEvent.Deactivate)
++            assertEquals(PluginState.UNINSTALLED, allow(fault, LifecycleEvent.Uninstall))
++        }
++        // QUARANTINED 可以通过启用解除（对应 :561 `quarantinedIds -= pluginId`）
++        assertEquals(
++            PluginState.REGISTERED,
++            allow(PluginState.QUARANTINED, LifecycleEvent.Enable, LifecycleInput(hasInstance = false)),
++        )
++        // DATA_LOCKED 不能——降级问题必须先解决
++        reject(PluginState.DATA_LOCKED, LifecycleEvent.Enable)
++    }
++}
+-- 
+2.39.5
+
