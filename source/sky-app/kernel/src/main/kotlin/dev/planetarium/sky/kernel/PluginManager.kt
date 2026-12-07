@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 import dev.planetarium.sky.capabilities.security.LogRedactor
 import dev.planetarium.sky.pluginapi.AssetService
 import dev.planetarium.sky.pluginapi.AudioPlayer
+import dev.planetarium.sky.pluginapi.DiagnosticEvent
+import dev.planetarium.sky.pluginapi.DiagnosticSeverity
+import dev.planetarium.sky.pluginapi.DiagnosticSourceModule
 import dev.planetarium.sky.pluginapi.DocumentPicker
 import dev.planetarium.sky.pluginapi.EventBus
 import dev.planetarium.sky.pluginapi.HomeEntrySpec
@@ -24,6 +27,7 @@ import dev.planetarium.sky.pluginapi.PluginHttp
 import dev.planetarium.sky.pluginapi.PluginIndexEntry
 import dev.planetarium.sky.pluginapi.PluginKeyValueStore
 import dev.planetarium.sky.pluginapi.PluginLogger
+import dev.planetarium.sky.pluginapi.StructuredDiagnosticLogger
 import dev.planetarium.sky.pluginapi.PluginManifestMeta
 import dev.planetarium.sky.pluginapi.PluginPipeEndpoint
 import dev.planetarium.sky.pluginapi.PluginPortHandler
@@ -1076,7 +1080,7 @@ class PluginManager(
         val scopedPipes: PluginPipeEndpoint = pipelineBroker.scopedEndpoint(id)
         val scopedBlobs = scopedBlobBroker.scopedBroker(id)
         val trackedEventBus: EventBus = resourceLedger.wrapEventBus(id, this@PluginManager.eventBus)
-        val logger = object : PluginLogger {
+        val logger = object : StructuredDiagnosticLogger {
             private fun scrub(msg: String): String {
                 val clean = logRedactor(msg)
                 return if (meta.sensitive) "[SENSITIVE] $clean" else clean
@@ -1086,6 +1090,18 @@ class PluginManager(
             override fun w(message: String) = logSink("WARN", "Plugin.$id", scrub(message))
             override fun e(message: String, throwable: Throwable?) =
                 logSink("ERROR", "Plugin.$id", "${scrub(message)} ${logRedactor(throwable?.message.orEmpty())}".trim())
+
+            override fun record(event: DiagnosticEvent) {
+                val hostEvent = event.copy(sourceModule = DiagnosticSourceModule.PLUGIN, pluginId = id)
+                val payload = hostEvent.toCanonicalLine()
+                val level = when (hostEvent.severity) {
+                    DiagnosticSeverity.DEBUG -> "DEBUG"
+                    DiagnosticSeverity.INFO -> "INFO"
+                    DiagnosticSeverity.WARN -> "WARN"
+                    DiagnosticSeverity.ERROR -> "ERROR"
+                }
+                logSink(level, "Plugin.$id", payload)
+            }
         }
 
         val pluginStorage: PluginStorage = resourceLedger.wrapStorage(id, capabilityProvider.storageFor(meta))

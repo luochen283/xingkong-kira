@@ -104,7 +104,7 @@ class MyPlugin : Plugin {
 | `navigator` | `PluginNavigator` | 插件内路由跳转与返回（`navigate(route)` / `popBackStack()`） | `[As-Built]` |
 | `clipboard` / `fileShare` | `PluginClipboard` / `PluginFileShare` | 自动带敏感标记的剪贴板写入；持久化区文件一次性只读分享 URI | `[As-Built]` |
 | `device` | `PluginDeviceCapabilities` | 只读设备能力探测（屏幕分级、WebView/动效档位建议），严禁自行读 `Build.BRAND` | `[As-Built]` |
-| `logger`（别名 `log`） | `PluginLogger` | 自动正则脱敏日志（`d / i / w / e`） | `[As-Built]` |
+| `logger`（别名 `log`） | `PluginLogger` | 旧文本日志 `d / i / w / e` 保持兼容并做自动正则脱敏；结构化事件通过 `PluginLogger.record(DiagnosticEvent)` 扩展入口（需导入 `dev.planetarium.sky.pluginapi.record`；闭合码表，不接自由文本），由宿主重置 `sourceModule/pluginId`。调用该事件入口的外部 `.skypkg` 必须使用 manifest schema 2 并声明 `requiredFeatures: ["structured-diagnostics-v1"]`；schema 1 旧包继续加载。 | `[As-Built]` |
 | `http` / `rawAssets` | `PluginHttp` / `RawAssetReader` | `http` 属 `[Deferred: D-01]` **不可用**（调用即抛异常）；`raw/` 走 `assets` 受控流读取 | `[Deferred]` |
 | `services` / `eventBus` | `ServiceLocator` / `EventBus` | 底层服务定位；**注意**：严禁新插件通过 `services` 耦合业务 `VariableService`（见 `ADR-003` `[Approved-Target]`），一律改用 `pipes`！ | `[Mixed]` |
 

@@ -48,6 +48,7 @@ baseline_ref: sky-app@5d9097d+20261207-worktree
 | `KIRA-OPS-INSTALL` | [`ops/INSTALL_AND_UPGRADE.md`](ops/INSTALL_AND_UPGRADE.md) | `As-Built` | `kira` APK 签名一致性覆盖升级铁律、用户加密数据保护与 `.skypkg` 安装/卸载指引 |
 | `KIRA-OPS-RELEASE` | [`ops/RELEASE_RUNBOOK.md`](ops/RELEASE_RUNBOOK.md) | `As-Built` | 仓外签名库初始化、R8 混淆与 16 KB `.so` 对齐核验、版本递增与发布归档规程 |
 | `KIRA-OPS-DEVICE` | [`ops/DEVICE_COMPAT_MATRIX.md`](ops/DEVICE_COMPAT_MATRIX.md) | `As-Built` | `HUAWEI Mate 40 Pro`（HarmonyOS 4.2）实机排障结论、WebView 禁用清单与 ICU 正则铁律 |
+| `KIRA-OPS-OBSERVABILITY-ROADMAP` | [`ops/OBSERVABILITY_AND_HARDENING_ROADMAP.md`](ops/OBSERVABILITY_AND_HARDENING_ROADMAP.md) | `Mixed` | `[As-Built]` 盘查基线 + `[Approved-Target]` 综合日志/trace/错误反馈闭环与安全、性能、拓扑审查的原子阶段、代码范围、依赖顺序和量化验收门禁 |
 
 ## 5. 架构决策记录（ADR — 不可变历史拍板档案）
 

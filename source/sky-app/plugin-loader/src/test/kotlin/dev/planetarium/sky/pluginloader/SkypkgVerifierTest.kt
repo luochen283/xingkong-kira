@@ -111,6 +111,38 @@ class SkypkgVerifierTest {
     }
 
     @Test
+    fun `schema 2 feature gate is validated before dex loading`() {
+        val supported = verify(
+            TestSkypkg.validSkypkgBytes(
+                schemaVersion = 2,
+                requiredFeatures = listOf("structured-diagnostics-v1"),
+                referencedTypeDescriptors = listOf(
+                    "Ldev/planetarium/sky/pluginapi/DiagnosticsKt;",
+                    "Ldev/planetarium/sky/pluginapi/DiagnosticEvent;",
+                ),
+            ),
+        )
+        assertTrue(supported is SkypkgVerifier.Result.Ok)
+
+        val undeclared = verify(
+            TestSkypkg.validSkypkgBytes(
+                referencedTypeDescriptors = listOf("Ldev/planetarium/sky/pluginapi/DiagnosticEvent;"),
+            ),
+        )
+        assertTrue(undeclared is SkypkgVerifier.Result.Rejected)
+        assertTrue((undeclared as SkypkgVerifier.Result.Rejected).reason.contains("未声明"))
+
+        val unsupported = verify(
+            TestSkypkg.validSkypkgBytes(
+                schemaVersion = 2,
+                requiredFeatures = listOf("unknown-feature"),
+            ),
+        )
+        assertTrue(unsupported is SkypkgVerifier.Result.Rejected)
+        assertTrue((unsupported as SkypkgVerifier.Result.Rejected).reason.contains("requiredFeatures"))
+    }
+
+    @Test
     fun `dex defining kotlin stdlib classes is rejected`() {
         val bytes = TestSkypkg.zipOf(
             listOf(

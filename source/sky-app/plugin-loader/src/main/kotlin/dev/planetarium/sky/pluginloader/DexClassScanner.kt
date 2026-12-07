@@ -1,9 +1,9 @@
 package dev.planetarium.sky.pluginloader
 
 /**
- * Minimal, defensive reader for the class_defs table of a DEX file.
- * Returns the type descriptors of **defined** classes only (never references), which is
- * what the forbidden-namespace policy needs.
+ * Minimal, defensive reader for selected DEX tables.
+ * [definedClasses] returns only class_defs descriptors for forbidden-namespace checks;
+ * [referencedTypes] lazily reads type_ids for required API feature checks.
  *
  * Pure Kotlin / no android imports so it is covered by JVM unit tests. Every offset and
  * size read from the file is bounds-checked; malformed input throws [DexFormatException].
@@ -35,8 +35,8 @@ object DexClassScanner {
             if (index < 0 || index >= stringIdsSize) {
                 throw DexFormatException("string_ids 越界：index=$index size=$stringIdsSize")
             }
-            var off = head.u32(stringIdsOff + index * 4).toLong()
-            if (off >= dex.size) throw DexFormatException("string_data 偏移越界：$off")
+            val off = head.u32(stringIdsOff + index * 4).toLong()
+            if (off < 0L || off >= dex.size) throw DexFormatException("string_data 偏移越界：$off")
             // uleb128 utf16 length (skipped), then modified-UTF-8 bytes, NUL-terminated
             var p = off.toInt()
             p = skipUleb128(dex, p)
@@ -84,6 +84,60 @@ object DexClassScanner {
     fun forbiddenDefinitions(dex: ByteArray): List<String> =
         definedClasses(dex).filter { desc -> FORBIDDEN_DEFINITION_PREFIXES.any(desc::startsWith) }
 
+    /** Lazily returns type descriptors referenced by the DEX type_ids table, including external APIs. */
+    fun referencedTypes(dex: ByteArray): Sequence<String> {
+        val head = DexReader(dex)
+        if (dex.size < HEADER_SIZE) throw DexFormatException("DEX 文件过小：${dex.size} 字节")
+        val magic = dex.copyOfRange(0, 8).decodeToString()
+        if (!magic.startsWith(MAGIC_DEX)) {
+            throw DexFormatException("不是有效的 DEX 文件（magic=${magic.take(4)}…）")
+        }
+
+        val stringIdsSize = head.u32(0x38)
+        val stringIdsOff = head.u32(0x3C)
+        val typeIdsSize = head.u32(0x40)
+        val typeIdsOff = head.u32(0x44)
+        checkRange(dex, stringIdsOff, stringIdsSize.toLong() * 4, "string_ids")
+        checkRange(dex, typeIdsOff, typeIdsSize.toLong() * 4, "type_ids")
+
+        fun stringAt(index: Int): String {
+            if (index < 0 || index >= stringIdsSize) {
+                throw DexFormatException("string_ids 越界：index=$index size=$stringIdsSize")
+            }
+            val offset = head.u32(stringIdsOff + index * 4).toLong()
+            if (offset < 0L || offset >= dex.size) throw DexFormatException("string_data 偏移越界：$offset")
+            val start = skipUleb128(dex, offset.toInt())
+            val end = indexOfZero(dex, start)
+            return dex.copyOfRange(start, end).decodeToString()
+        }
+
+        return sequence {
+            for (index in 0 until typeIdsSize) {
+                val descriptorIndex = head.u32(typeIdsOff + index * 4)
+                yield(stringAt(descriptorIndex))
+            }
+        }
+    }
+
+    fun usesStructuredDiagnosticsApi(dex: ByteArray): Boolean =
+        referencedTypes(dex).any(STRUCTURED_DIAGNOSTIC_API_TYPES::contains)
+
+    private val STRUCTURED_DIAGNOSTIC_API_TYPES = setOf(
+        "Ldev/planetarium/sky/pluginapi/DiagnosticsKt;",
+        "Ldev/planetarium/sky/pluginapi/StructuredDiagnosticLogger;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticEvent;",
+        "Ldev/planetarium/sky/pluginapi/TraceContext;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticOutcome;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticSeverity;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticOperationCode;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticStageCode;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticEventCode;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticError;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticErrorCode;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticRecoveryAction;",
+        "Ldev/planetarium/sky/pluginapi/DiagnosticSourceModule;",
+    )
+
     private fun checkRange(dex: ByteArray, off: Int, len: Long, what: String) {
         if (off < 0 || len < 0 || off.toLong() + len > dex.size.toLong()) {
             throw DexFormatException("$what 区域越界：off=$off len=$len file=${dex.size}")
@@ -100,6 +154,7 @@ object DexClassScanner {
     }
 
     private fun skipUleb128(dex: ByteArray, from: Int): Int {
+        if (from < 0 || from >= dex.size) throw DexFormatException("uleb128 偏移越界：$from")
         var p = from
         var shift = 0
         while (p < dex.size && shift < 35) {
@@ -113,7 +168,7 @@ object DexClassScanner {
 
     private class DexReader(private val b: ByteArray) {
         fun u32(off: Int): Int {
-            if (off < 0 || off + 4 > b.size) throw DexFormatException("读取 u32 越界：$off")
+            if (off < 0 || off.toLong() + 4L > b.size.toLong()) throw DexFormatException("读取 u32 越界：$off")
             return (b[off].toInt() and 0xFF) or
                 ((b[off + 1].toInt() and 0xFF) shl 8) or
                 ((b[off + 2].toInt() and 0xFF) shl 16) or

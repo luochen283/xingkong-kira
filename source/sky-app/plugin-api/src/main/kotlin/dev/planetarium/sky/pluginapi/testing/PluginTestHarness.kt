@@ -15,6 +15,7 @@ import dev.planetarium.sky.pluginapi.DocumentPickResult
 import dev.planetarium.sky.pluginapi.DocumentPicker
 import dev.planetarium.sky.pluginapi.DocumentSaveResult
 import dev.planetarium.sky.pluginapi.DocumentShareResult
+import dev.planetarium.sky.pluginapi.DiagnosticEvent
 import dev.planetarium.sky.pluginapi.EventBus
 import dev.planetarium.sky.pluginapi.ExactScheduleOutcome
 import dev.planetarium.sky.pluginapi.HomeEntrySpec
@@ -46,7 +47,7 @@ import dev.planetarium.sky.pluginapi.PluginEvent
 import dev.planetarium.sky.pluginapi.PluginFileShare
 import dev.planetarium.sky.pluginapi.PluginHttp
 import dev.planetarium.sky.pluginapi.PluginKeyValueStore
-import dev.planetarium.sky.pluginapi.PluginLogger
+import dev.planetarium.sky.pluginapi.StructuredDiagnosticLogger
 import dev.planetarium.sky.pluginapi.PluginManifestMeta
 import dev.planetarium.sky.pluginapi.PluginNavigator
 import dev.planetarium.sky.pluginapi.PluginNotificationSpec
@@ -88,6 +89,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.reflect.KClass
@@ -929,24 +931,32 @@ class FakeAudioPlayer(
     override fun observePlayback(): Flow<AudioPlaybackState> = stateFlow.asStateFlow()
 }
 
-class FakePluginLogger : PluginLogger {
+class FakePluginLogger : StructuredDiagnosticLogger {
     data class LogRecord(val level: String, val message: String, val throwable: Throwable? = null)
-    val records = CopyOnWriteArrayList<LogRecord>()
+
+    private val mutableRecords = CopyOnWriteArrayList<LogRecord>()
+    private val mutableEvents = CopyOnWriteArrayList<DiagnosticEvent>()
+    val records: List<LogRecord> get() = Collections.unmodifiableList(mutableRecords.toList())
+    val events: List<DiagnosticEvent> get() = Collections.unmodifiableList(mutableEvents.toList())
 
     override fun d(message: String) {
-        records += LogRecord("D", message)
+        mutableRecords += LogRecord("D", message)
     }
 
     override fun i(message: String) {
-        records += LogRecord("I", message)
+        mutableRecords += LogRecord("I", message)
     }
 
     override fun w(message: String) {
-        records += LogRecord("W", message)
+        mutableRecords += LogRecord("W", message)
     }
 
     override fun e(message: String, throwable: Throwable?) {
-        records += LogRecord("E", message, throwable)
+        mutableRecords += LogRecord("E", message, throwable)
+    }
+
+    override fun record(event: DiagnosticEvent) {
+        mutableEvents += event
     }
 }
 

@@ -11,7 +11,7 @@
 
 | 本库路径 | 云盘来源（folder id） | 云盘文件数 | 本库文件数 | 说明 |
 |---|---|---|---|---|
-| `docs/` | `kira-docs-governed-20261207` (`12g7BM5rTOC0dM0tmav2aHiY0Kcym-5w7`) → `audit/` (`1emzbr8Ce2STCq6PQO6MGp2lTiWJ3pAqt`)、`sky-app/` (`17zo6xqSGtbPv6uXw2cV-FhgID54wIERe`) | 28 | 28 | 内容一致；`00_INDEX.md` 由包顶层移入 `sky-app/docs/`，并按 `check_docs_governance.py` 的路径约定归位 |
+| `docs/` | `kira-docs-governed-20261207` (`12g7BM5rTOC0dM0tmav2aHiY0Kcym-5w7`) → `audit/` (`1emzbr8Ce2STCq6PQO6MGp2lTiWJ3pAqt`)、`sky-app/` (`17zo6xqSGtbPv6uXw2cV-FhgID54wIERe`) | 28 | 29 | Drive 快照原有 28 个文件按原治理规则归位；当前分支新增 1 份已登记的执行路线 `sky-app/docs/ops/OBSERVABILITY_AND_HARDENING_ROADMAP.md`（不在 Drive 原快照中） |
 | `source/sky-app/` | `workspace (1)/sky-app` (`1vCk1WziknYhAl1AW24KNUYo07ErM-sHW`)，实际取自交接包 `kira-handoff-20261206.zip` (`18O_kcit1KGhTn4kNGNXI7Xuprkt_zYsa`, 31,862,856 B) 的 `kira-handoff-20261206/sky-app/` | 1702（含 `.git`/`build`） | 489 | 排除 `.git/`、`build/`、`.gradle/`、`.kotlin/`、`local.properties`、`*.jks`、`*.keystore` |
 | `source/sky-app-history.bundle` | `kira-插件开发用/history/sky-app.bundle` (`1KIREjk9IhWJ_kOD3z11QUj-aPWluHwlc`, 897,176 B) ∪ 交接包 `.git`（HEAD `5d9097d`） | 2 | 1 | 已合并：`main` 至 12-06 工作树快照 `7a18d1b` + 8 个 tag；`git bundle verify` 通过 |
 | `history/01-framework-m0-m6/` | `星空（已归档）` (`12IVebtI2gxqUQ_mpzyPva4F9DwailG63`) 根文件 + `M0-M1`…`M6`、`v0.7.1`、`v0.7.2` 各阶段目录内的 `.md` | 24（根）+ 12 个阶段目录 | 21 | 取根目录与阶段目录内的全部文档类文件；阶段目录下的源码/APK/`tar.gz`/`SHA256SUMS.txt` 未搬（见 §2） |
@@ -91,7 +91,7 @@
 | 校验项 | 方法 | 结果 |
 |---|---|---|
 | 逐文件字节数 | 下载时报告的 `size` 与落盘 `wc -c` 比对 | ✅ 28/28（`docs/`）一致；其余目录抽样一致 |
-| 文档治理合规 | `cd docs/sky-app && python3 scripts/check_docs_governance.py` | ✅ **PASSED, 27 governed files, 0 errors**（`AGENTS.md` 4069/4096 B、`00_INDEX.md` 7355/8192 B、`PLUGIN_CONTRACT.md` 10404/14336 B、`PLUGIN_RECIPES.md` 12352/18432 B） |
+| 文档治理合规 | `cd docs/sky-app && python3 scripts/check_docs_governance.py` | ✅ **PASSED, 28 governed files, 0 errors**（字节预算以当前门禁输出为准；新增路线已双向登记） |
 | Git bundle 完整性 | `git bundle verify source/sky-app-history.bundle` | ✅ okay，10 refs（2 分支 + 8 tag），全库 26 提交，`records a complete history` |
 | 工作树 ↔ bundle 一致性 | `git clone bundle /tmp/verify && diff -r --exclude=.git /tmp/verify source/sky-app` | ✅ 完全一致（489 文件） |
 | 密钥泄漏自查 | `.gitleaks.toml` 规则 + `grep -E 'BEGIN … PRIVATE KEY\|storePassword\|keyPassword'` | ✅ 无命中（仅规则文件自身的正则字样） |

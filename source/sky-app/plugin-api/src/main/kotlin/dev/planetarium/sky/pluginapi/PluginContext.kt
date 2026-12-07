@@ -4,14 +4,19 @@ import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CoroutineScope
 
 /**
- * Structured logger provided to each plugin via [PluginContext.logger].
- * All payloads pass through central regex scrubbing (`PLAN.md` 5.6); sensitive plugins receive extra masking.
+ * Legacy text logger provided to each plugin via [PluginContext.logger].
+ * Text payloads pass through central regex scrubbing; structured events use the closed schema in [DiagnosticEvent].
  */
 interface PluginLogger {
     fun d(message: String)
     fun i(message: String)
     fun w(message: String)
     fun e(message: String, throwable: Throwable? = null)
+}
+
+/** Optional additive event sink, implemented by hosts that advertise structured-diagnostics-v1. */
+interface StructuredDiagnosticLogger : PluginLogger {
+    fun record(event: DiagnosticEvent)
 }
 
 /**

@@ -35,6 +35,53 @@ class SkypkgManifestTest {
         assertEquals(BackgroundPolicy.Deferrable, ok.manifest.background)
         assertEquals(setOf(Permission.POST_NOTIFICATIONS), ok.manifest.permissions)
         assertEquals(1, ok.manifest.apiVersion)
+        assertTrue(ok.manifest.requiredFeatures.isEmpty())
+    }
+
+    @Test
+    fun `schema 2 preserves API 1 and accepts a supported feature requirement`() {
+        val result = parse(
+            TestSkypkg.manifestJson(
+                schemaVersion = 2,
+                apiVersion = 1,
+                requiredFeatures = listOf("structured-diagnostics-v1"),
+            ),
+        ) as ManifestResult.Ok
+
+        assertEquals(1, result.manifest.apiVersion)
+        assertEquals(setOf(SkypkgRequiredFeature.STRUCTURED_DIAGNOSTICS_V1), result.manifest.requiredFeatures)
+    }
+
+    @Test
+    fun `schema 1 cannot declare features`() {
+        val result = parse(
+            TestSkypkg.manifestJson(requiredFeatures = listOf("structured-diagnostics-v1")),
+        ) as ManifestResult.Rejected
+        assertTrue(result.reason.contains("schemaVersion=1"))
+    }
+
+    @Test
+    fun `unsupported required feature is rejected`() {
+        val result = parse(
+            TestSkypkg.manifestJson(schemaVersion = 2, requiredFeatures = listOf("future-feature")),
+        ) as ManifestResult.Rejected
+        assertTrue(result.reason.contains("requiredFeatures"))
+    }
+
+    @Test
+    fun `duplicate required features are rejected`() {
+        val result = parse(
+            TestSkypkg.manifestJson(
+                schemaVersion = 2,
+                requiredFeatures = listOf("structured-diagnostics-v1", "structured-diagnostics-v1"),
+            ),
+        ) as ManifestResult.Rejected
+        assertTrue(result.reason.contains("重复"))
+    }
+
+    @Test
+    fun `unknown future schema is rejected`() {
+        assertTrue(parse(TestSkypkg.manifestJson(schemaVersion = 3)) is ManifestResult.Rejected)
     }
 
     @Test
