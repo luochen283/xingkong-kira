@@ -1,0 +1,1319 @@
+:root {
+  /* =================================================================
+     大类一：深空与暗部基底色系 (深渊群青 + 暮光靛蓝 + 副票石墨夜蓝)
+  ================================================================= */
+  --bg-cosmos-abyss: hsl(234, 48%, 2.4%);
+  --bg-window: hsl(230, 45%, 3.1%);
+  --bg-ticket-deep: hsl(226, 40%, 4.2%);
+  --bg-ticket-mid: hsl(222, 34%, 6.8%);
+  --bg-stub-surface: hsl(220, 26%, 6.2%);
+  --bg-stub-deep: hsl(223, 30%, 3.8%);
+
+  /* =================================================================
+     大类二：毛玻璃与交互高光色系 (月影冷灰蓝 + 冰川薄荷青)
+  ================================================================= */
+  --border-line: hsl(218, 28%, 16%);
+  --border-subtle: hsla(218, 25%, 24%, 0.34);
+  --glass-ice-cyan: hsl(192, 88%, 88%);
+  --glass-ice-glow: hsla(192, 84%, 72%, 0.48);
+  --footer-bar-h: 44px;
+
+  /* =================================================================
+     大类三：天文光谱型与视星等色库 (CSS/Canvas 单一数据源)
+  ================================================================= */
+  /* 1. 香槟恒星暖白 (G/F 型 · 重要主星) */
+  --star-spec-champagne-core: hsla(44, 96%, 96%, 0.99);
+  --star-spec-champagne-inner: hsla(40, 88%, 84%, 0.88);
+  --star-spec-champagne-mid-h: 38;
+  --star-spec-champagne-mid-s: 84%;
+  --star-spec-champagne-mid-l: 66%;
+  --star-spec-champagne-outer-h: 34;
+  --star-spec-champagne-label: hsla(42, 80%, 92%, 0.94);
+
+  /* 2. 织女极光青 (A 型 · 索引跳转 / 导航锚点星) */
+  --star-spec-aurora-core: hsla(188, 100%, 97%, 0.99);
+  --star-spec-aurora-inner: hsla(188, 92%, 85%, 0.88);
+  --star-spec-aurora-mid-h: 190;
+  --star-spec-aurora-mid-s: 88%;
+  --star-spec-aurora-mid-l: 66%;
+  --star-spec-aurora-outer-h: 198;
+  --star-spec-aurora-label: hsla(190, 84%, 92%, 0.94);
+
+  /* 3. 参宿蓝白巨星 (B 型 · 高能亮星 / 星座主干节点) */
+  --star-spec-rigel-core: hsla(212, 100%, 98%, 0.98);
+  --star-spec-rigel-inner: hsla(214, 92%, 86%, 0.84);
+  --star-spec-rigel-mid-h: 216;
+  --star-spec-rigel-mid-s: 86%;
+  --star-spec-rigel-mid-l: 70%;
+  --star-spec-rigel-outer-h: 224;
+  --star-spec-rigel-label: hsla(214, 72%, 92%, 0.90);
+
+  /* 4. 琥珀橙巨星 (K 型 · 重点提醒 / 橙巨星) */
+  --star-spec-amber-core: hsla(30, 100%, 95%, 0.98);
+  --star-spec-amber-inner: hsla(28, 92%, 78%, 0.86);
+  --star-spec-amber-mid-h: 24;
+  --star-spec-amber-mid-s: 88%;
+  --star-spec-amber-mid-l: 62%;
+  --star-spec-amber-outer-h: 18;
+  --star-spec-amber-label: hsla(30, 84%, 88%, 0.92);
+
+  /* 5. 星云玫瑰红 (M 型 / H-alpha · 星云核心 / 特殊天体) */
+  --star-spec-rose-core: hsla(344, 100%, 96%, 0.98);
+  --star-spec-rose-inner: hsla(342, 86%, 82%, 0.84);
+  --star-spec-rose-mid-h: 338;
+  --star-spec-rose-mid-s: 76%;
+  --star-spec-rose-mid-l: 64%;
+  --star-spec-rose-outer-h: 326;
+  --star-spec-rose-label: hsla(340, 76%, 90%, 0.90);
+
+  /* 6. 纯白微冷星光 (仅背景呼吸星 / 常规暗星) */
+  --star-spec-frost-core: hsla(210, 40%, 98%, 0.96);
+  --star-spec-frost-inner: hsla(210, 35%, 92%, 0.78);
+  --star-spec-frost-mid-h: 212;
+  --star-spec-frost-mid-s: 36%;
+  --star-spec-frost-mid-l: 82%;
+  --star-spec-frost-outer-h: 218;
+  --star-spec-frost-label: hsla(212, 34%, 90%, 0.84);
+
+  /* 兼容变量别名 */
+  --star-white: hsl(204, 90%, 95%);
+  --star-glow: hsla(210, 82%, 82%, 0.65);
+  --star-milestone-warm: hsl(42, 86%, 92%);
+  --star-milestone-glow: hsla(38, 82%, 68%, 0.45);
+  --star-index-cyan: hsl(188, 92%, 88%);
+  --star-index-glow: hsla(188, 85%, 64%, 0.42);
+
+  --text-primary: hsl(214, 32%, 89%);
+  --text-secondary: hsla(215, 26%, 72%, 0.74);
+  --text-muted: hsla(218, 20%, 52%, 0.50);
+
+  /* 物理纸张微噪点静态位图缓存变量（由 JS 启动时一次性预烘焙 128x128 静态 PNG DataURI，彻底消除全屏实时 SVG feTurbulence 与 mix-blend-mode 开销） */
+  --cached-grain-url: none;
+
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --glass-sheet-ratio: 48%;
+  --glass-max-top: 15%;
+  --glass-max-surface-h: calc(85% - 44px);
+  --glass-translate-y: 0px;
+}
+
+/* =================================================================
+   可复用 CSS 星等与光谱渲染组件库 (供外部插件直接通过 class/data-* 渲染星星)
+   用法示例：<span class="stellar-node" data-mag="1" data-spectral="champagne" data-state="latest"></span>
+================================================================= */
+.stellar-node {
+  --sn-size: 6px;
+  --sn-halo: 14px;
+  --sn-core: var(--star-spec-frost-core);
+  --sn-glow: hsla(212, 55%, 82%, 0.55);
+  --sn-spike-opacity: 0.45;
+  position: relative;
+  display: inline-block;
+  width: var(--sn-size);
+  height: var(--sn-size);
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, var(--sn-core) 48%, transparent 100%);
+  box-shadow:
+    0 0 calc(var(--sn-halo) * 0.45) var(--sn-core),
+    0 0 var(--sn-halo) var(--sn-glow);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.stellar-node::before,
+.stellar-node::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: var(--sn-spike-opacity);
+}
+
+.stellar-node::before {
+  width: calc(var(--sn-size) * 3.1);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--sn-core), transparent);
+}
+
+.stellar-node::after {
+  width: 1px;
+  height: calc(var(--sn-size) * 3.1);
+  background: linear-gradient(180deg, transparent, var(--sn-core), transparent);
+}
+
+/* 视星等分级 (Mag 0 ~ Mag 6：数值越小越亮越大) */
+.stellar-node[data-mag="0"] { --sn-size: 9px; --sn-halo: 22px; --sn-spike-opacity: 0.92; }
+.stellar-node[data-mag="1"] { --sn-size: 7.5px; --sn-halo: 18px; --sn-spike-opacity: 0.80; }
+.stellar-node[data-mag="2"] { --sn-size: 6px; --sn-halo: 13px; --sn-spike-opacity: 0.58; }
+.stellar-node[data-mag="3"] { --sn-size: 5px; --sn-halo: 10px; --sn-spike-opacity: 0.32; }
+.stellar-node[data-mag="4"] { --sn-size: 4px; --sn-halo: 7px; --sn-spike-opacity: 0; }
+.stellar-node[data-mag="5"],
+.stellar-node[data-mag="6"] { --sn-size: 3.5px; --sn-halo: 6px; --sn-spike-opacity: 0; animation: stellarBreathe 3.4s ease-in-out infinite; }
+
+.stellar-node[data-spectral="champagne"] { --sn-core: var(--star-spec-champagne-core); --sn-glow: hsla(38, 84%, 66%, 0.68); }
+.stellar-node[data-spectral="aurora"] { --sn-core: var(--star-spec-aurora-core); --sn-glow: hsla(190, 88%, 66%, 0.68); }
+.stellar-node[data-spectral="rigel"] { --sn-core: var(--star-spec-rigel-core); --sn-glow: hsla(216, 86%, 70%, 0.64); }
+.stellar-node[data-spectral="amber"] { --sn-core: var(--star-spec-amber-core); --sn-glow: hsla(24, 88%, 62%, 0.68); }
+.stellar-node[data-spectral="rose"] { --sn-core: var(--star-spec-rose-core); --sn-glow: hsla(338, 76%, 64%, 0.64); }
+.stellar-node[data-spectral="frost"] { --sn-core: var(--star-spec-frost-core); --sn-glow: hsla(212, 36%, 86%, 0.52); }
+
+.stellar-node[data-state="locked"] { opacity: 0.34; filter: grayscale(0.75); box-shadow: none; }
+.stellar-node[data-state="latest"] { animation: stellarPulseLock 2.2s ease-in-out infinite; }
+
+@keyframes stellarBreathe {
+  0%, 100% { opacity: 0.52; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+@keyframes stellarPulseLock {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.18); filter: brightness(1.22); }
+}
+
+/* ==================== 基础复位与页面舞台 ==================== */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-window);
+  background-image:
+    radial-gradient(circle at 50% 14%, hsla(226, 48%, 9.5%, 0.45) 0%, transparent 56%),
+    radial-gradient(circle at 12% 86%, hsla(234, 52%, 5.5%, 0.72) 0%, transparent 52%),
+    radial-gradient(circle at 88% 82%, hsla(224, 44%, 6.5%, 0.54) 0%, transparent 50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  color: var(--text-primary);
+}
+
+.ambient-space {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(1px 1px at 9% 18%, hsla(210, 80%, 90%, 0.38), transparent),
+    radial-gradient(1.2px 1.2px at 24% 8%, hsla(214, 75%, 86%, 0.32), transparent),
+    radial-gradient(1px 1px at 74% 10%, hsla(218, 70%, 84%, 0.35), transparent),
+    radial-gradient(1.4px 1.4px at 92% 22%, hsla(42, 85%, 90%, 0.42), transparent),
+    radial-gradient(1px 1px at 91% 80%, hsla(212, 75%, 86%, 0.30), transparent),
+    radial-gradient(1.2px 1.2px at 62% 94%, hsla(190, 80%, 86%, 0.32), transparent),
+    radial-gradient(1px 1px at 15% 91%, hsla(214, 75%, 88%, 0.28), transparent);
+}
+
+/* ==================== 移动端竖向门票固定高度舞台 ==================== */
+.mobile-ticket-stage {
+  position: relative;
+  z-index: 5;
+  width: min(96vw, 560px);
+  height: min(92vh, 840px);
+  min-width: 300px;
+  min-height: 500px;
+  display: flex;
+}
+
+.ticket-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse 82% 52% at 44% 22%, hsl(227, 44%, 6.2%) 0%, hsl(230, 45%, 3.8%) 56%, var(--bg-cosmos-abyss) 100%);
+  box-shadow:
+    0 28px 60px hsla(234, 75%, 1.5%, 0.96),
+    0 4px 18px hsla(230, 65%, 2%, 0.88);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  contain: layout paint;
+}
+
+.ticket-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 38;
+  background-image: var(--cached-grain-url);
+  background-size: 128px 128px;
+  background-repeat: repeat;
+  opacity: 0.85;
+}
+
+/* 高刷流畅档位或手动关闭纸纹开关：隐藏顶层噪点合成层，降低 Tile GPU Overdraw */
+html[data-render-tier="fluent"] .ticket-shell::after,
+html[data-paper-grain="off"] .ticket-shell::after {
+  display: none;
+}
+
+.ticket-outer-border-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
+  display: block;
+}
+
+/* 左侧边缘手势右滑感应热区 */
+.left-edge-swipe-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 26px;
+  z-index: 32;
+  touch-action: pan-y;
+  cursor: ew-resize;
+  display: flex;
+  align-items: center;
+}
+
+.edge-swipe-glow-bar {
+  width: 2.5px;
+  height: 64px;
+  margin-left: 2px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, transparent, var(--glass-ice-cyan), transparent);
+  opacity: 0.42;
+  transition: opacity 0.3s ease, height 0.3s var(--ease-out-expo), box-shadow 0.3s ease;
+}
+
+.left-edge-swipe-zone:hover .edge-swipe-glow-bar {
+  opacity: 0.95;
+  height: 96px;
+  box-shadow: 0 0 12px var(--glass-ice-glow);
+}
+
+/* ==================== 经典微缩字体风格 ==================== */
+.micro-label {
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 7.5px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+.micro-label::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: hsla(212, 45%, 70%, 0.38);
+  margin-top: 5px;
+}
+
+.micro-label.right-align {
+  text-align: right;
+}
+
+.micro-label.right-align::after {
+  margin-left: auto;
+}
+
+/* ==================== 第一层：双向卷轴星空画布 ==================== */
+.sky-scroll-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  cursor: grab;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.sky-scroll-stage.dragging,
+.sky-scroll-stage:active {
+  cursor: grabbing;
+}
+
+#starfieldCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.scroll-axis-pill {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2.5px 10px;
+  border-radius: 999px;
+  background: hsla(230, 48%, 4%, 0.58);
+  border: 1px solid hsla(214, 38%, 56%, 0.20);
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 7px;
+  letter-spacing: 0.16em;
+  color: var(--text-muted);
+  opacity: 0.72;
+  white-space: nowrap;
+  transition: opacity 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.scroll-axis-pill.window-scrolling {
+  opacity: 0.96;
+  border-color: hsla(192, 85%, 80%, 0.52);
+  box-shadow: 0 0 12px hsla(192, 85%, 70%, 0.24);
+}
+
+.scroll-axis-pill strong {
+  font-weight: 600;
+  color: var(--glass-ice-cyan);
+}
+
+/* ==================== 第二层：顶部票面标题与右上角预留扩展槽 ==================== */
+.sky-hud-header {
+  position: relative;
+  z-index: 6;
+  pointer-events: none;
+  padding: 24px 22px 0 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+
+.planetarium-brand h1 {
+  font-size: 14.5px;
+  font-weight: 400;
+  letter-spacing: 0.34em;
+  line-height: 1.52;
+  color: var(--text-primary);
+  text-shadow: 0 0 16px hsla(212, 70%, 72%, 0.24);
+}
+
+.planetarium-brand .sub-motto {
+  margin-top: 8px;
+}
+
+.sky-hud-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hud-compass-deco {
+  width: 24px;
+  height: 24px;
+  color: hsla(210, 55%, 84%, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hud-compass-deco svg {
+  width: 19px;
+  height: 19px;
+}
+
+.ticket-serial {
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.16em;
+  line-height: 1.5;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+/* 右上角可扩展预留区（默认展示克制的天球游标刻度填补视觉留白，后续可直接挂载挂件） */
+.sky-upper-right-reserve {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+
+.reserve-vernier-stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  opacity: 0.58;
+}
+
+.vernier-ticks {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.vernier-ticks i {
+  display: block;
+  width: 1px;
+  height: 4px;
+  background: hsla(210, 52%, 74%, 0.42);
+}
+
+.vernier-ticks i:nth-child(odd) {
+  height: 7px;
+  background: hsla(194, 72%, 82%, 0.56);
+}
+
+.vernier-code {
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 6.5px;
+  letter-spacing: 0.16em;
+  color: var(--text-muted);
+}
+
+/* ==================== 第三层：纯 GPU translate3d 固定高度观测毛玻璃容器 ==================== */
+.glass-sheet-wrapper {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  bottom: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.glass-sheet-clip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: var(--footer-bar-h, 44px);
+  border-radius: 0 0 14px 14px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.glass-sheet-bottom-rim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14px;
+  border: 1px solid hsla(214, 38%, 62%, 0.22);
+  border-top: none;
+  border-radius: 0 0 14px 14px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.glass-sheet-surface {
+  pointer-events: auto;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--glass-max-top, 15%);
+  height: var(--glass-max-surface-h, calc(85% - var(--footer-bar-h, 44px)));
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, hsla(218, 36%, 11.8%, 0.72) 0%, hsla(223, 40%, 7.6%, 0.84) 46%, hsla(228, 44%, 4.6%, 0.94) 100%);
+  border: 1px solid hsla(214, 38%, 62%, 0.22);
+  border-top-color: hsla(194, 78%, 84%, 0.48);
+  box-shadow:
+    0 -18px 36px hsla(232, 72%, 2%, 0.84),
+    inset 0 1px 0 hsla(195, 80%, 88%, 0.24),
+    inset 0 18px 38px hsla(212, 60%, 68%, 0.05);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  transform: translate3d(0, var(--glass-translate-y, 0px), 0);
+  will-change: transform;
+  contain: layout style paint;
+  backface-visibility: hidden;
+}
+
+.glass-frosted-bg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.80;
+  display: block;
+}
+
+.glass-sheet-surface > :not(.glass-frosted-bg-canvas) {
+  position: relative;
+  z-index: 2;
+}
+
+.glass-sheet-surface::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 6%;
+  right: 6%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--glass-ice-cyan) 50%, transparent 100%);
+  box-shadow: 0 1px 12px var(--glass-ice-glow);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.glass-pull-handle {
+  width: 100%;
+  height: 22px;
+  cursor: ns-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.glass-pull-pill {
+  width: 36px;
+  height: 3px;
+  border-radius: 999px;
+  background: hsla(212, 42%, 76%, 0.28);
+  transition: all 0.28s var(--ease-out-expo);
+}
+
+.glass-pull-handle:hover .glass-pull-pill,
+.glass-sheet-wrapper.resizing .glass-pull-pill {
+  width: 52px;
+  background: var(--glass-ice-cyan);
+  box-shadow: 0 0 10px var(--glass-ice-glow);
+}
+
+.glass-integrated-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 10px 8px;
+  flex-shrink: 0;
+}
+
+.integrated-active-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--star-white);
+  padding: 2px 4px;
+}
+
+.badge-svg-wrap {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--glass-ice-cyan);
+  filter: drop-shadow(0 0 6px var(--glass-ice-glow));
+}
+
+.badge-svg-wrap svg {
+  width: 18px;
+  height: 18px;
+}
+
+.badge-colon {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.badge-text-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
+.badge-text-group strong {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--text-primary);
+}
+
+.badge-text-group small {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 7px;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.header-horizon-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, hsla(210, 48%, 68%, 0.34) 0%, hsla(216, 35%, 52%, 0.10) 85%, transparent 100%);
+}
+
+.integrated-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.integrated-compass-trigger {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.25s ease, transform 0.35s var(--ease-out-expo);
+}
+
+.integrated-compass-trigger svg {
+  width: 16px;
+  height: 16px;
+}
+
+.integrated-compass-trigger:hover {
+  color: var(--glass-ice-cyan);
+  transform: rotate(45deg);
+}
+
+/* ==================== 蓝图网格舞台 & 耦合升降物理避让容器 ==================== */
+.blueprint-panel-box {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  background: hsla(225, 42%, 6.5%, 0.28);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  cursor: crosshair;
+  touch-action: none;
+  transition: border-color 0.35s ease;
+}
+
+.blueprint-panel-box.window-active-mode {
+  border-color: hsla(192, 78%, 78%, 0.28);
+}
+
+.blueprint-panel-box[data-hover-zone="lens"] {
+  cursor: grab;
+}
+
+.blueprint-panel-box[data-hover-zone="lens"]:active {
+  cursor: grabbing;
+}
+
+.blueprint-grid-texture {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, hsla(216, 45%, 68%, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, hsla(216, 45%, 68%, 0.032) 1px, transparent 1px),
+    linear-gradient(to right, hsla(214, 52%, 72%, 0.068) 1px, transparent 1px),
+    linear-gradient(to bottom, hsla(214, 52%, 72%, 0.068) 1px, transparent 1px);
+  background-size: 16px 16px, 16px 16px, 64px 64px, 64px 64px;
+  background-repeat: repeat;
+  background-position: 12px 12px;
+}
+
+.blueprint-crosses {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg width='64' height='64' viewBox='0 0 64 64' xmlns='http://www.w3.org/2000/svg'%3E%3Cg stroke='hsla(212, 55%25, 76%25, 0.22)' stroke-width='1'%3E%3Cline x1='9' y1='12' x2='15' y2='12'/%3E%3Cline x1='12' y1='9' x2='12' y2='15'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+  background-repeat: repeat;
+}
+
+#wipedApertureCanvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 5;
+  display: block;
+}
+
+.glass-content-FoldViewport {
+  position: relative;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 12px;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 18px), transparent 100%);
+}
+
+.glass-content-FoldViewport.window-parted {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0px, #000 10px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0px, #000 10px, #000 calc(100% - 18px), transparent 100%);
+}
+
+.glass-content-slot {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  will-change: transform;
+}
+
+.glass-content-slot:empty {
+  display: none;
+}
+
+.glass-content-slot > * {
+  will-change: transform;
+}
+
+.extensible-demo-widget {
+  padding: 10px 13px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, hsla(220, 38%, 11.5%, 0.84) 0%, hsla(224, 42%, 7.2%, 0.78) 100%);
+  border: 1px solid hsla(214, 38%, 62%, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.extensible-demo-widget .widget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-primary);
+  letter-spacing: 0.08em;
+}
+
+.extensible-demo-widget .widget-meta {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 7.5px;
+  color: var(--glass-ice-cyan);
+  opacity: 0.78;
+  letter-spacing: 0.1em;
+}
+
+.extensible-demo-widget .widget-body {
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+/* ==================== 主票底部微缩标语栏 ==================== */
+.main-footer-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--footer-bar-h, 44px);
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 8px;
+  pointer-events: auto;
+}
+
+.footer-left-motto {
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  line-height: 1.38;
+  color: var(--text-muted);
+  max-width: 72%;
+}
+
+.footer-left-motto::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: hsla(214, 40%, 66%, 0.36);
+  margin-top: 4px;
+}
+
+.footer-right-tags {
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.2em;
+  color: var(--text-muted);
+  position: relative;
+  padding-bottom: 5px;
+}
+
+.footer-right-tags span {
+  margin: 0 5px;
+  opacity: 0.5;
+}
+
+.footer-right-tags::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13px;
+  height: 1.5px;
+  background: hsla(214, 40%, 66%, 0.36);
+}
+
+/* ==================== 第四层（第二页）：左侧倾斜齿孔副票 ==================== */
+.stub-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 33;
+  background: hsla(232, 65%, 2%, 0.48);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 0.36s var(--ease-out-expo);
+}
+
+.stub-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ticket-stub-drawer {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -4px;
+  width: 66%;
+  max-width: 272px;
+  z-index: 35;
+  background:
+    radial-gradient(circle at 18% 14%, hsla(218, 34%, 12.5%, 0.32) 0%, transparent 55%),
+    linear-gradient(180deg, var(--bg-stub-surface) 0%, var(--bg-stub-deep) 100%);
+  transform-origin: 18% 92%;
+  transform: translate3d(-112%, 0, 0) rotate(-1.5deg);
+  will-change: transform;
+  backface-visibility: hidden;
+  transition: transform 0.44s var(--ease-out-expo);
+  box-shadow: 18px 8px 34px hsla(234, 85%, 1.5%, 0.94);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  touch-action: pan-y;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+.ticket-stub-drawer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  background-image: var(--cached-grain-url);
+  background-size: 128px 128px;
+  background-repeat: repeat;
+  opacity: 0.92;
+}
+
+.ticket-stub-drawer.dragging {
+  transition: none;
+}
+
+.ticket-stub-drawer.open {
+  transform: translate3d(0, 0, 0) rotate(2.35deg);
+}
+
+.stub-perforation-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.stub-inner-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 28px 24px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.stub-top-header {
+  flex-shrink: 0;
+}
+
+.stub-brand-title {
+  font-size: 13.5px;
+  font-weight: 400;
+  letter-spacing: 0.32em;
+  line-height: 1.52;
+  color: var(--text-primary);
+}
+
+.stub-crosshair-deco {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  margin: 10px 0 8px;
+}
+
+.stub-crosshair-deco::before,
+.stub-crosshair-deco::after {
+  content: "";
+  position: absolute;
+  background: hsla(212, 45%, 72%, 0.38);
+}
+
+.stub-crosshair-deco::before {
+  top: 8px;
+  left: 0;
+  width: 16px;
+  height: 1px;
+}
+
+.stub-crosshair-deco::after {
+  left: 8px;
+  top: 0;
+  width: 1px;
+  height: 16px;
+}
+
+.stub-sub-label {
+  margin-top: 4px;
+}
+
+.stub-menu-scroll {
+  flex: 1;
+  min-height: 0;
+  margin: 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-right: 4px;
+}
+
+.stub-menu-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.stub-nav-block {
+  display: flex;
+  flex-direction: column;
+}
+
+.stub-plugin-nav-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.stub-plugin-nav-slot:empty {
+  display: none;
+}
+
+.stub-expandable-group {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.stub-plugin-nav-slot:not(:empty) + .stub-expandable-group {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px dashed hsla(216, 30%, 42%, 0.24);
+}
+
+.stub-primary-item {
+  position: relative;
+  width: 100%;
+  padding: 7px 4px 8px 2px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid hsla(216, 30%, 42%, 0.24);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: color 0.25s ease, border-color 0.25s ease;
+}
+
+.stub-primary-item::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 0%;
+  height: 1px;
+  background: linear-gradient(90deg, var(--glass-ice-cyan) 0%, hsla(196, 80%, 72%, 0.55) 55%, transparent 100%);
+  box-shadow: 0 0 8px var(--glass-ice-glow);
+  transition: width 0.35s var(--ease-out-expo);
+}
+
+.stub-chapter-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stub-chapter-diamond {
+  width: 6px;
+  height: 6px;
+  border: 1.2px solid hsla(210, 45%, 74%, 0.55);
+  transform: rotate(45deg);
+  transition: all 0.3s var(--ease-out-expo);
+}
+
+.stub-chapter-title {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: inherit;
+}
+
+.stub-chapter-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stub-chapter-sec {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  transition: color 0.25s ease;
+}
+
+.stub-chapter-chevron,
+.stub-jump-arrow {
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform 0.28s var(--ease-out-expo), color 0.28s ease;
+}
+
+.stub-chapter-chevron {
+  transform: rotate(-90deg);
+}
+
+.stub-primary-item:hover .stub-jump-arrow,
+.stub-primary-item.active .stub-jump-arrow {
+  color: var(--glass-ice-cyan);
+  transform: translateX(2px);
+}
+
+.stub-primary-item:hover,
+.stub-primary-item.active,
+.stub-nav-block.expanded .stub-primary-item {
+  color: var(--star-white);
+}
+
+.stub-primary-item.active::after,
+.stub-nav-block.expanded .stub-primary-item::after {
+  width: 85%;
+}
+
+.stub-primary-item.active .stub-chapter-diamond,
+.stub-nav-block.expanded .stub-chapter-diamond {
+  background: var(--glass-ice-cyan);
+  border-color: var(--glass-ice-cyan);
+  box-shadow: 0 0 8px var(--glass-ice-glow);
+  transform: rotate(45deg) scale(1.1);
+}
+
+.stub-primary-item.active .stub-chapter-sec,
+.stub-nav-block.expanded .stub-chapter-sec {
+  color: var(--glass-ice-cyan);
+  opacity: 0.85;
+}
+
+.stub-nav-block.expanded .stub-chapter-chevron {
+  transform: rotate(0deg);
+  color: var(--glass-ice-cyan);
+}
+
+.stub-subitems-list {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-left: 8px;
+}
+
+.stub-nav-block.expanded .stub-subitems-list {
+  display: flex;
+}
+
+.stub-sub-slot {
+  position: relative;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px 6px 8px;
+  background: hsla(224, 34%, 4.8%, 0.48);
+  border: 1px solid hsla(216, 28%, 28%, 0.28);
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  text-align: left;
+  transition: all 0.26s var(--ease-out-expo);
+  outline: none;
+  overflow: hidden;
+}
+
+.sub-slot-icon {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sub-slot-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.45;
+  transition: transform 0.3s var(--ease-out-expo), filter 0.3s ease;
+}
+
+.sub-slot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+}
+
+.sub-slot-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sub-slot-sub {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 6.5px;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+}
+
+.sub-slot-coord {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.stub-sub-slot:hover {
+  color: var(--star-white);
+  background: linear-gradient(90deg, hsla(200, 65%, 48%, 0.12) 0%, transparent 90%);
+  border-color: hsla(196, 55%, 62%, 0.32);
+}
+
+.stub-sub-slot:hover .sub-slot-icon svg {
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 6px var(--glass-ice-glow));
+}
+
+.stub-sub-slot.active {
+  color: var(--star-white);
+  background: linear-gradient(90deg, hsla(194, 78%, 52%, 0.18) 0%, hsla(216, 55%, 18%, 0.12) 68%, hsla(224, 45%, 8%, 0.35) 100%);
+  border-color: hsla(192, 82%, 76%, 0.45);
+  box-shadow: inset 0 0 14px hsla(192, 85%, 70%, 0.08);
+}
+
+.stub-sub-slot.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16%;
+  bottom: 16%;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--glass-ice-cyan);
+  box-shadow: 0 0 8px var(--glass-ice-cyan), 0 0 14px var(--glass-ice-glow);
+}
+
+.stub-sub-slot.active .sub-slot-icon svg {
+  color: var(--glass-ice-cyan);
+  transform: scale(1.1);
+  filter: drop-shadow(0 0 8px var(--glass-ice-glow));
+}
+
+.stub-sub-slot.active .sub-slot-sub {
+  color: hsla(194, 70%, 80%, 0.72);
+}
+
+.stub-sub-slot.active .sub-slot-coord {
+  color: var(--glass-ice-cyan);
+  text-shadow: 0 0 8px var(--glass-ice-glow);
+}
+
+.stub-footer-meta {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stub-bottom-code {
+  opacity: 0.85;
+}
+
+@media (max-width: 480px) {
+  .mobile-ticket-stage {
+    width: 96vw;
+    height: 94vh;
+    min-height: 460px;
+  }
+}
+
+/* 折叠屏展开态 / 平板横竖屏自适应舞台约束（PLAN.md 9.2 / M1 WindowSizeClass） */
+@media (min-width: 580px) {
+  .mobile-ticket-stage {
+    width: min(86vw, 560px);
+    height: min(92vh, 860px);
+  }
+}
+
+@media (max-height: 580px) {
+  .mobile-ticket-stage {
+    height: 96vh;
+    min-height: 360px;
+  }
+}

@@ -1,0 +1,401 @@
+/* =========================================================================
+   独立通用模板包：Planetarium Sub-Ticket Template (副票展开通用联票模板)
+   - 用途：供侧边栏（副票目录）中任意需要二次展开或跳转的模块复用（非设置页专属）
+   - 画风：与左侧副票 (Stub) 严格统一 —— 石墨夜蓝特种暗卡纸 + 月影冷银白 + 冰川薄荷青微点缀
+   - 质感：100% 不透明深暗纸质基底（中间压痕齿孔采用盲压暗槽，绝不透光漏出底层星图；无毛玻璃；无叠压感）
+   - 字体：内嵌原创定制几何天文无衬线体 "Astral Ticket" + 副票同款现代无衬线中文
+   - 交互：纯横向滑动（向左滑动退出回主星图，向右滑动无缝切换回副票目录，无右上角退出按钮）
+========================================================================= */
+@font-face {
+  font-family: "Astral Ticket";
+  src: url("data:font/woff;base64,d09GRgABAAAAABvoAAoAAAAAMVgAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAADoAAABg6HTtSGNtYXAAAAJ0AAAAqAAAAOiT4Za4Z2x5ZgAAA9gAABWxAAAnKiud/LRoZWFkAAAA9AAAADYAAAA2MIeYnmhoZWEAAAEsAAAAHgAAACQGoALfaG10eAAAAaAAAADTAAABcLDNDypsb2NhAAADHAAAALoAAAC679vlrG1heHAAAAFMAAAAGAAAACAAYwCGbmFtZQAAGYwAAADxAAAB2vvbynVwb3N0AAAagAAAAWUAAAOyeUkRAgABAAAAAQAAuv44WV8PPPUAAQPoAAAAAOcnKpoAAAAA5ycqmgAZ/5wDCwLuAAAAAwACAAAAAAAAeJxjYGRgYI757wMktRjUGHiYZRiAIiggBgA91AKHAAB4nGNgZGBgiGFoYWBjAAEmBjQAABeDAOp4nGNgZnzDOIGBlYGFgQBoYGBgZmBYoADj2wMBkFJQV2OO+e/DEMXcwnACJsekxLQHJMfAAABSqgiMAAB4nEXQsWoCQRSF4TtjEKsttMgWgphiImszZZCABGxsrK1tEoi1VYp9BAtrH8HSl3ALyxRbGBCxCSGwzYKIv9yBLT7OPXN3plhTyKtNxdsBppijKd6U5EK7eUDGPCT/yH3YrdDHWne2C4d3zMTXEnKCMTx6kphfSWwdj8w7bJk72uVMX+IfG84+w+6FfiDfwu4bOb2FCLxhrihxpHtxvONsI+hWyXfa73MsTvLgpMxHdc98cXYhMxR4ov9omucgVvw7Z9tI6RHpw51M2ZG+eQPYUDiAAHicY2BgYGJgYGAGYhEgyQimWRiuAGkdBgUgiwdIKjNoMugzWDJYM0QxRDPEMlQx1DBsYNiuIKJgrDhBcbrqdtWDqsfV1f7/B+oCqVZl0GYwYLBicASrToSqFlYwQlMtD1QFAqwMHP8P/P/6/8v/Xf/P/J/9f94DowdS907dO3Jr0a3ptybcNAC7i4FBA6qeEAhhCGLwYvBj8GfwBLrBhcGBwR0AzSYynAAAABQANwDXAS4BjQGuAcgCLwJJAlUCmgK5AssC8QMOA3gDywQ8BJcFKwU+BZEFrgXWBe8GDAYpBksG6Ac/B54HvgfXCD0IVwhjCKgIxgjYCPwJGQmCCdUKRQqgCzMLRguZC7YL3gv3DBQMMQyaDLQNCg2NDaoOAg6IDp4PPw/GD8YP0Q/jD/UQCRAWECMQMBA+EEsQXhCgEOEQ7xEEEUMRgRGaEbMSQxJnEu0S+xMPEyMTQRNfE3oTlQAAeJy1Wg2QJGV57u/rmeme/p2e7p7u+dn52dnZmf2dvZ1ddjCnc+BhBD0ELC4YNGCpRxI00dKImrPA0gREylCK+Ad6BVoqVPQqGIRwnh4e5A4SUEOCBFxjoVYZqTvEkzv0pifP+83P7d6tJVRk7mamp7vfr79+3/d73ud5eyUubZYkdhffI8mSIkktp+LU8d7Mdq5Ez/A93a0r/NzuP0lSTJroHeWv5/eJ83TJlqQVN5CZq8jKcsuXlyv+xPGl40zFh9r+OltI8j3p7lb+UHdrmu9pttvRpQsLUkJ6Na52fHA1GuVs6YN01ZYjD0ZheMsds2kul0zbdEdbr263n3uOyVGXqZ5hGLquJVUlEZc5Y1yOJxQ1qek6DqRdJ52yLUNPKnGZMTmuJHXDslNpx01rlmmahrCMx8gwFhd2BnZbnuemYWkaSTVBhgk1aZiwS7ueR47gH8JN3L+4GN3ZbrNPDG1xRdOyTMvExnDcRRgrMLZSDqxdGtdJ4YykgoGjh5lMphpMYWeTMUw1MpWFaf+6DhliTq4zmhNcJ23rPctVfr90Fn4047ZW0jrxwI43tY5WirMn0pkwly8U8vkw8BxLS3Ce0CzHC8I87c2FmfRsWChVqhMT1Wp5LJdJm4osK2Y6kxsrV2lvpVQIebZSCBw9zlXby5Wqk9Mzs7Mz05PVUs6zVR7XnaBQqU6O5z0zwTUnLE1Mz29qLS21Ns1PT5RCR+MJ08uPTyJnEG0+OYr2trWRbvnLHbtpL5ds20ZsH3/8cdwrHGXbpq6riX7sEqqum7bdd2M2G4aZjIdTTJwQYyyGwyYOeplMGGazwyB1d7YRIcQdx1w/DHOFQmFsDB+5MPRdWCMzWJvHVcNKe2G2MFYqj4tXuTRWyIZe2jLUOO/Pnj2xJlcHs+/nKL0xb3ZN9B52XrSbXT/KkfuWlqJvtNsS7GiEA6MR1tmT7c7oQ2zLWjuyeRUifCbW2dnw1/kiylU7iTArga0gzMlWKU4rTsFY7Beun83lx8bG8rms79q6KrN40kS8s3m65TzuxrFaFF2EvFabGK+MZTMpQ2ExzfLCfGm8ip0T46V8uP9Qu82dSjFMm4mE6YbF8dqUCHtjopzPpLSYnLT9fKlazzSna6VsWpdjhpcrT87ML7aWlxYX5hrVsYytKnZmbLxxdHHxaTYerfY9wMvrPVChmQsPsDe3o1n2iPAA3uxs8gCTdkiS9DlhI87f0aaDEpeKvWfZ+8X+ZUmq4Ui8pHf0lq03dXZWO/qBjITAYseiEi8sSU0kkkgGw065rp/JBBnfd9MpS08m5O+w5yLFdNOOI5ZYnDMeTyR1sXBdN4d8yXiUL1h7MUUzU2k/E2ZzdFe9p3mGP7wurixgK0xhr2777G2T0ccvZpOz0X+L27qYvWsyuu6K6M1ldhPcIbJi/wnEbTnVQT68h06nzIlJr8SJ12Cdr8s94TmmJHnAXrnM/mu5e5ip89ExpoqvoRv5/d3dHj+vu5+f53V3Y4Sze8/wOf7AKTGg2S6zdy1H29id89E5I/sHulsLmB5megZy8bWYxYz0J5iznRQwo1WbmgCeJD9PNdNBDnhSm5ysATtyQdpUZXnDvW2e0K20j+U4ViyOYTH6aUsngNpgL5tZ3DQ3BTBJ67GYngbETM1tWmy1Ntw7M9MgbPLtpExJSojVmJnZcK80WNX/O8rIM07GJKNpLJcM20A8Dh8+bAGeTRQMVBqqF6gzKBcoFpbl+8B1gqJkH4qSAopcz/dHC/obS0tLVIBUnQA95TgpJ0VgrqtUmpZEVlqALz8TBCHyEtBmGQROmNsZvYP8nQPPX7yR75VAqb9o/n/Hg5MPvlgx+NuDkwclKY419AzPrYnDWSdFotXBuq6KWKyAZQzjIQq4qsb78YirqijfiAfVb3hXG8ZDo+KNCuqb35///okCjphQSBBFwEQKL9u2EGEKyRJWOSJiwyojXhjRpojE2Fj0pQJ7HeZ6ITDoB4jL6dI7pSsInRNVxENVmupyJ1lSWCnR6mhNdaWk4q6biososRuGU/EQ4ZRpUC2Xh7VLB0j7aYJuFCQb9SorKnWW6ne0T7dgCNTyfR/JhqmQ5SBrdOB7xk0ZaiyeNBwvk0WZEyHMpO0de929/BWOTTAXQ6nTDJqBO/CRrsZbqm47foDqkQctoIvpGDuumjSFqAC+YvQtdSOVIkPfdUW2C0vXpwqTL2CavmMLy6SRcjMhe9m5C+cSckyv4XkiroT4R9vRb9koFgJHn+X5wVlYiSsDZKqUzI7ZskH9UCMuaUd/QYQKESNWlCZWlBasSNeIUBG6awaO+AHAOZfNZcMAZT5laFhJT7N/i5bonRHrNWUbJ6iDcAnWawb+zuJG0g4cE+M8hsg4adwhRYIqchXMtzNivpKLbHTBfevI0tcdOu3QMbxfssTvE0y3u13w3mQfxUu9Y7LO7z2B4kPb4ff5tyze8oV75u+5B++7sc3v7W41MMoFXE11j/GweyzF1SjB9xiiAi70fsmL/MG+V13gd4XV2aVs70J0JjsUnbnA9vIHu1uL5OEiIbgsTYn6O8J+8q6Ma1fkusvU9s9/2vwJO/qT5k/ZOdGd/IHoygL7gPjo11j22xOV2x3wFhdXfAnbE21h+1n05/PsU0PKxT/W3VngH8JdF3vPwXJqvVJwR0qh5RcfmX1k9T9mHlGan+wpfNzqrvKF7qrFx2uzs9GeWg06YQuufjsf31gnDMeRO8byssBr37eNYKQVtjSb3/veY4+tOpqmJbG0gd4xmXPw7oSCpZ/EbjsF6i0oeyImC+JAfNy2UrYKbUESAeoi1lcXMagLIS90AxgOYkF4MWKoVA+AJI7Dx7ur7NnZ2V/X61FvdpZtxvFYgpQJLoghMajQLBiWwYkAL0XTBF2BPCEdAGBDzgLYDomLJlRFS8KMtI6exIQSYkJ1UYa0/mVxYVtMSO+XKLCnM3rH2D/z6d+hEK63CdzCIAg8l6pNnNHStRzXwy6i165d80Q1KIFVClIpagSWfBZEsyQAxmO35lAn1BhT9JQXFsYqRJ8rY4XQS+kglyoqSi5fzPkpDSICbBJ6oV6fmqrXq5VC6JoQEVrKzxWRKxTnh0ZxPlkhtDpW06oKjYCY3nXXXU4fr6HutMSwBCS0AelDifVFGXAI0tfoPxx0RCnwhzGKtNnZWcRVo8rskkv8IPDp9l2q0ACW2CyXYQr8JX9l8wDKHKCaBAiRR0Xmg9lfvyZLRww/PlgtmDU7O/oGy0U/Y+eNEqTRoASBFdlfObJfZ02WnWgfM9dY4bwOovszrK3fpw7wZjfBH5kA0gh3lwYeEo1VdYuQMgBIBj5Q35ixAdsU7lKpUIA+MrUEkwHmXpBDuEulYiEXeF84sLDAbs6GaVuLxTTbDfJj5UpVKKYw4xiqzBUjhQQpOrXyWOhZ4CCa7WfHxifq9elGHSQgHzhGIm44Qa787Xp9z5NPDu7+4Pq7H2qDLU0204yuYB+muxceYLh9ZPd2aIO/Ezbi/O1NOghkzMIvW8T+gTZQTmgDp/mcLA+UvmEagkGAJlD+NFEJFN3Ask+7qI8ozyiZWITyp9i10bs1m+iGRtnAUDPiSrK/Xu2+Lqc8iVFBFiOk055HiLuld4Tt45tO0QbAvy3NNGuVo3/fdrR2VNyUzcaL0eobor0hO4OqJnlk58AjI2VAmbCZTkfKIOc2C0Sf3kAZDGrK5jn2kdlo62p9dXV18odDB/LpaDHFHkKheCgVLcL6pb1fQ3rNbaQKtsyy02ejj7O316PrR/Zz3dUMpoZZrsDXRzADoQpqpzBT9kvAhZcBAJTKJKlzGYCIwrkCEMnkSG6XS8V8LuMBWuQmB/zYWGMot6TvPVAhjUBJ02kv6fpsQHsBVT9HIpWBHxbRSQuoUq5O1huNDfeOV3CN0IfW5SI3Q8wGKLXR3sE6vmmUiRtogj4R1auIxcGDB3XqPxEgD7tICdQH6j7pjsggAT6xfsYQ+EBOjqpDT2o0GrBJJJJUckx6ISm1ZJKK1BTZaJoFwHLS9EqlxGiJGOa20vtPbg/8fvFGnidN8KJ5/5Lby7e/SBG45ObizVAEW5CR+9dE4az1Ff9kRTCMBVXrZEKJYd6YeUwhxyIYukPFGqURYkEUAlWlkolC7ei767tHsDo1NUXREEJCwIMuOoQU2ykqHxjLElYONadEYxFAGkS/yjCT1vsfYzVch6g8T0WwQjF67XAqKdHvAuBQ62FQqZIAZngccC2aDo4HYhtAHlK9jo70m5LUKYM2MTW6N5okACiVToY4K2VqClmirsEwBLmnom5u35Xaxe4fis9Yoq+AYCVokKrE6gnVAO91ITWIKguuTyeSdHCjq4cdVSirpGkQ73AsqpRQRw1FJS5NVHrYW6ETRQMufWzz5EuBGdU1fG5U5x5eeIJdMwxEHzuPsfsGZ22oB1AX6s3oNtGnob4ugFuo6hTJ9KQgZc2++LMEuUflywjib1kaEf972GXRp+ktPN8XfkTH4LCBJMQB2Lie41ikJYk2iuEcx3NxgGY5Bn775IjfrtMDrzowf+B7B+YObJrlU4LRdp8S/FbpY3eu9xv+UV7/3Xpg6zXT11x7c/1zn7u5fvNnsc3r3VUNo/yc3WhGl7Nbor802Ceid/NxTVS9BmrNv/L59XrgfPbuRvRh9vno2il2BZ/vrobk4pCwW5bGRc1dh/pDPbDa3P/t+rfZl+iDRT0+Fz2SYbPigyznYHnbiWq9Vg9sYn8TXc12sugrk2z7kF5xFmkZ9izOfxk08zPQzHXpNdJrqZehNpNYGslqMwnukuyodVoTh9V+G5owot+a7ncyTt63TC3tlJcRYg+QlRq2uU/adysoKZtcWdo0M1H0rVjM8osTM5uWVtrtDfYtNGenaqWsS00NN1uqTc02FzbYdwHGJF9A4rJtfN86Lyr1FUKqvW3z/cX3/9XTQuV+9i2Tb+l2FhfJ5iWw+T7/DvjJ6dJLsb2ystxMgrz5uHlCcZsHcKVoLX9woLz7rLVPaKFbZXkpRgyuL7/z/S5B2hJdXzURfbnBLoq+zD7F9lHewwxqFxpejoPFinWd8XXqg4tWsQHyHkua0OzUKsY/Nbq8ym6ITl9e7veggcT3Spuky6TLEeuO2lTteL0TL6mIWKKjYuqlJOKYWMEt/wqw0w8DS2gm6GVGwFXKmKfgiYKTC1wKJ6pDQIXpvQbgAuBE2JSmzgO1D6i7GvJKuVjI+g5kRDxpe3R2hXahZFz2VnYVhAMuQKQ2yLjiAYcMpHO8ANLDSsa4Ki5QrpTLuGTaUvh3MwDEZJxOsxzUuZC6A2mxaxEFyAFJLVbKldJYHqdjAMV0/FzhJwsLpPsRpcP84DrtPAzR65et6IFpdlr0KPuWCPXXIi/Hnur+chMxv+3Asf0n+hpirQhOGheelOsdGZ5Um/HXs0ujXUumnabmBTLXd/o9Oc0S/kH19SpjVDbLpULg2uqgwNITC8w59PnVy8vRk+yC6KuHoL0MhcmqkfbCfAE6DWXWgdMZyuwUSg+P6U4mX6am4ES1VMikdNHThwqTpa29LnsC8a5IL5feRswiUW0qHaVVUvBdtZWS0uqALaCy6fWOUUqwxzQnQJmv1Wqo/IFDqmD9DrklkyvDXH4sn6OJiOdM63Zk6cmZLZr1llC/JHLnNPG0jh670Ys6PU7qq/WJct63FcX28+UJIhzrf4NSZP2UnkjoQoSUTvrNbjENgf5UNagyQO36IYiNnyaQVxL94osSSuy2jdx/eNi5ositIOZtdiOLji+yGDnc7l7q8V2E51tRCchvJakjvZE6FMxOkOOE38htnYS7oS/ZN7VUJl+EhqoUxeOVWP/3eLX/W6bkTFE3kJ5ZDdkSPc3K9n9v+wMEgP1iHLospcuyngroYVD1pN/gDq5jkKHhuEGYO+l3dHutUsx5pqKYXq5YwaVP+l0gnmnp8bhuESMtnPRbEpn3G3jwW8PMYxt7iziUHthG8w+TedGh5516bO//L/eim55/7jHpAqjba6W2ULcA1gva7TYycr5302Cv0t9fR625oJ04rbzcbvMdqR04Z7t0ofRR9mj/nJWBctkO+wvbbXYOdSO51Ox97cQ5Lp2Dcba34+3xFfb5djv6l9uM22gWS0j4JXYhzYLyf4lJrD4/PzzyyNoju37/kWbvx6iVj9ORAAyneWT6iMOfsroejr2195B0Az8kjgEf39pYlMvH/0c8eZK+yD7CDg/uB8fqGPW7s/ewc75Ivcp/ID7FpVdJb2Zf4edKgdSk3Ik14yhR8WozbuOrE2O3OoWJmbm5mYmCk0g4hdr0YHsxRhlKRcIzY9jOlvrbLLd5sZ5V1Wy99UedznB7cXNnsTlVchXFLU01F0fbjQWaw8vZb6Uf8U/25+CeMocnFBRZKsb9PBxtj9PjH12nxh0JrtE2Xz7l1P72KWf2t+HFc9ivpU/ze4TvEdFPz0zM8Dv2qntpdnM4tiqOKf2jYBsr75sZn/l7vMVZqjiTSef1HpX28TtQ83EXeklXmnpH36dpalKB/CSSTDQ5llCUpKppgnBrmnLiDyn6LUmLfxLFLMzTQ/XqBF5VahLl6RFHQfSUxDPnOl5Yr+OlsVzgiczfgas/2r96QDJvpaTb+o4XfHXzhV+cnun8UPox/9GwzgdrtP+Fc3PXXXddVebHI/7Y1FS3PjUlCSX+Q+k7G1vcSAYnW8SkV/Se5nl+q5SXVoBz76BsjTcTnUQJeJew8dWJ2yq4sOjj4asOMs8+qAFD6EE+EEWT5XW/FkASTHqmAzLTJ8Anfl3puhBh9CwDmo56u6Tp6FmWpmwCs8iAH4wVCwWQC1QSWXR3QSgdtmMy+gw7Vsxl+rCayRGcrf2FQax+M8EiQrn21+4BgxNPMulRVZzJJF/BVU1idNQuxpVSXkiUsFQey2c9xzgz2lZmd8A/p/V67Af8m+ufGYi/MBr0Qz+2OLn4Pryjp8BS/4zdwPgeDtolPtnXa7UnajV6qri9d5RPi2c1eakFfHgTRmIBO3VdnooWb2KfKUc7rtfAOol32eTxE9uTnJ67UQMgSd4ebbPTX6DB4A+j7Oyw7IPKr9l2QKTJp9Azzprt6O0v7HxaU29kLekf2ZUCF7Dsr56cnGRX4oOOZaU/5QG/iFCBBYGi1OsrLFx4+OEFvPlF4gscmHB4F7uDpwf4gVFawUr9N3fffffpV111FU9jA984+gbpI+wDI2UrsXi9psSVGq0M9t7oeMhiT7FYGB0/3uDK3vLevXh/lf7+RfzFC2z/+oStC7s47OOwvVwYsYIYITrS4PWB8UPCWJbOl/ay59iRtaq0BoxbxkwvYZ+JLrqxcCP+s7Majep1RfGPrvga6TJ2Nz9jaCUyZNBleg07pxzdufNAo3EluzeMXsZ2Nxq7DhyQ/g+XJqRtAAAAeJx9js9Kw0AQxn/bppHin5N6kB724EGElPbmtTcvllJK8bqUUJamKWw2r+ATiE/nwzhJBjEi7mH4zXzfN7PABR8Ymme4bGvzBpxJ1/GQe66VE254Uh5xzotyKo5XcZpkLJM7CuUBV7wpD3nmXTnhkU/lEbcmVU55MJNFFYMr7MbvDnlc5/u6cGHpoj+VrlgVrsyjC74+Zp2vs2Xz6ayXsxrc5qGSpP3W1a8yCyoiASd/tmzw7DiQy2wtdU8tcyf6UmoU9UTZelftvGydje7FeSTr7fu5LWPOlNk/9+yvi1vpgri7m/aPfH9/L/0FEsJWywAAAHicfZHHWhRBAAa3ECSYEYyYFZUgM93b3SxGdgkmsgooL+DFG+/v9zE1Ht1LHaanqv/ZzlDn/7+TTochzjHMCOcZZYxxJrjARS5xmStc5RqTXGeKaW5wk1vc5g53meEe93nAQx7xmCc85RmzPOcFL5ljngUWecUSFTWBSJdEprBMjxVe84a3vOM9H1ilz4A11tlgk4984jNf+MoW2+ywyx77HPCN7/zgkCOO+ckvTkZP//yuqm4tg4yyK5PMsshl2ZOrsi8Hck2uy42GqZL2k/1kP9lP9pP9ZD/ZT/aT/awv68v6sr6sL+vL+rK+rC+3Pvdk92T3ZPdk9xT3FPvFfrFf7Bf7xX6xX+wX+8V+1Bv1Rr1Rb9Qb9Ua9UW/UG/UGfcH7B3fFtufecLYzVHWUdkK71/dCe95ev2rON/cM/+4ZvEdo/y/fS37P4L1De949/TNvKM3zkAZF1g19XvcqWf4CvxrTPQAAAA==") format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+.subticket-template-root {
+  /* 与副票严格同源的深暗石墨夜蓝色调（比副票略沉半度以强化整页深暗纸感） */
+  --st-backing-abyss: hsl(226, 40%, 2.2%);
+  --st-sub-top: hsl(220, 27%, 6.0%);
+  --st-sub-bot: hsl(222, 29%, 4.6%);
+  --st-main-top: hsl(222, 29%, 4.5%);
+  --st-main-bot: hsl(224, 33%, 3.3%);
+
+  --st-text-primary: hsl(214, 32%, 89%);
+  --st-text-secondary: hsla(215, 26%, 72%, 0.74);
+  --st-text-muted: hsla(218, 20%, 54%, 0.50);
+  --st-ice-cyan: hsl(192, 88%, 88%);
+  --st-ice-glow: hsla(192, 84%, 72%, 0.42);
+  --st-line-subtle: hsla(216, 30%, 42%, 0.24);
+  --st-line-faint: hsla(216, 26%, 36%, 0.16);
+
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  border-radius: 20px;
+  overflow: hidden;
+  /* 100% 纯实心不透明深暗纸基，彻底杜绝任何半透明或齿孔漏光 */
+  background-color: var(--st-backing-abyss);
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  color: var(--st-text-primary);
+
+  transform: translate3d(105%, 0, 0);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: pan-y;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  transition:
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.26s ease;
+}
+
+.subticket-template-root.open {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.subticket-template-root.dragging {
+  transition: none;
+}
+
+/* 物理特种暗卡纸静态缓存噪点肌理（复用全局预烘焙静态 PNG DataURI，消除实时 feTurbulence 与 mix-blend-mode 回读开销） */
+.subticket-template-root::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  background-image: var(--cached-grain-url, none);
+  background-size: 128px 128px;
+  background-repeat: repeat;
+  opacity: 0.92;
+}
+
+.subticket-template-root::after {
+  display: none;
+}
+
+/* 动态几何描边与不透光盲压齿孔层 */
+.subticket-geometry-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 8;
+  display: block;
+}
+
+/* ==================== 上半部分：联票副券 (Sub-Voucher) ==================== */
+.subticket-upper-stub {
+  position: relative;
+  z-index: 4;
+  height: 26.5%;
+  min-height: 166px;
+  flex-shrink: 0;
+  padding: 24px 22px 14px 22px;
+  background:
+    radial-gradient(circle at 16% 18%, hsla(216, 36%, 13%, 0.28) 0%, transparent 58%),
+    linear-gradient(180deg, var(--st-sub-top) 0%, var(--st-sub-bot) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.st-upper-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.st-brand-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.st-brand-title {
+  font-family: "Astral Ticket", sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.30em;
+  line-height: 1.48;
+  color: var(--st-text-primary);
+}
+
+/* 与左侧副票完全一致的十字细准星装饰 */
+.st-crosshair-deco {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin: 8px 0 6px;
+}
+
+.st-crosshair-deco::before,
+.st-crosshair-deco::after {
+  content: "";
+  position: absolute;
+  background: hsla(212, 45%, 72%, 0.38);
+}
+
+.st-crosshair-deco::before {
+  top: 7.5px;
+  left: 0;
+  width: 15px;
+  height: 1px;
+}
+
+.st-crosshair-deco::after {
+  left: 7.5px;
+  top: 0;
+  width: 1px;
+  height: 15px;
+}
+
+/* 经典副票微缩标签（含标志性 12px 短横线） */
+.st-micro-label {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.20em;
+  line-height: 1.5;
+  color: var(--st-text-secondary);
+  text-transform: uppercase;
+}
+
+.st-micro-label::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: hsla(212, 45%, 70%, 0.38);
+  margin-top: 4px;
+}
+
+.st-micro-label.right-align {
+  text-align: right;
+}
+
+.st-micro-label.right-align::after {
+  margin-left: auto;
+}
+
+/* 右上角区域：与副票/主票顶栏风格统一的天文准星 + 票号 + 可扩展预留插槽（无退出按钮） */
+.st-upper-right-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+
+.st-compass-mark {
+  width: 20px;
+  height: 20px;
+  color: hsla(210, 55%, 84%, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.st-compass-mark svg {
+  width: 17px;
+  height: 17px;
+}
+
+.st-serial-code {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.17em;
+  line-height: 1.48;
+  text-align: right;
+  color: var(--st-text-muted);
+}
+
+.st-corner-reserve-slot:empty {
+  display: none;
+}
+
+/* 副券底栏（紧邻横向压痕齿孔上方）：显示当前展开的侧边栏章节标题与编号 */
+.st-upper-bottom-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.st-module-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+/* 副票同款旋转冰青菱形锚点 */
+.st-chapter-diamond {
+  width: 6.5px;
+  height: 6.5px;
+  background: var(--st-ice-cyan);
+  border: 1px solid var(--st-ice-cyan);
+  box-shadow: 0 0 8px var(--st-ice-glow);
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+.st-module-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.st-module-code {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.18em;
+  color: var(--st-ice-cyan);
+  opacity: 0.88;
+}
+
+.st-module-cn-title {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: var(--st-text-primary);
+}
+
+.st-stub-badge {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--st-text-muted);
+  text-align: right;
+}
+
+/* ==================== 中部横向盲压齿孔折痕带（实心不透光） ==================== */
+.subticket-seam-band {
+  position: relative;
+  z-index: 4;
+  height: 14px;
+  flex-shrink: 0;
+  background: hsl(224, 34%, 3.4%);
+}
+
+/* ==================== 下半部分：联票主券 (Main Voucher) ==================== */
+.subticket-lower-main {
+  position: relative;
+  z-index: 4;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 22px 18px 22px;
+  background:
+    radial-gradient(ellipse 85% 65% at 50% 48%, var(--st-main-top) 0%, var(--st-main-bot) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* 主券四角边缘极简天球坐标与状态栏 */
+.st-main-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--st-line-faint);
+  flex-shrink: 0;
+}
+
+.st-main-subtitle {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.19em;
+  color: var(--st-text-secondary);
+}
+
+.st-main-voucher-tag {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  color: var(--st-text-muted);
+}
+
+/* 主券中央通用内容挂载区（无卡片叠压、无毛玻璃；任何侧边栏扩展模块均可向此挂载自定义内容） */
+.st-main-body-slot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-main-body-slot::-webkit-scrollbar {
+  display: none;
+}
+
+/* 当模块尚未注入内部控件时，仅保留极其克制的暗纹赤道仪线环，保持深暗特种纸呼吸留白 */
+.st-main-body-slot:empty::before {
+  content: "";
+  margin: auto;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 1px dashed hsla(214, 38%, 62%, 0.08);
+  box-shadow: inset 0 0 0 18px hsla(224, 35%, 4%, 0.25);
+  pointer-events: none;
+}
+
+/* 主券底部微缩字排布（与副票/主票底部微缩标语完全呼应，并融入滑动手势提示） */
+.st-main-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.st-footer-left,
+.st-footer-right {
+  font-family: "Astral Ticket", monospace;
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  line-height: 1.5;
+  color: var(--st-text-muted);
+}
+
+.st-footer-left::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: hsla(214, 40%, 66%, 0.34);
+  margin-top: 4px;
+}
+
+.st-footer-right {
+  text-align: right;
+}
+
+.st-footer-right::after {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 1.5px;
+  background: hsla(214, 40%, 66%, 0.34);
+  margin-top: 4px;
+  margin-left: auto;
+}
+
+.st-swipe-guide {
+  font-family: "Astral Ticket", monospace;
+  font-size: 6.8px;
+  letter-spacing: 0.15em;
+  color: hsla(194, 62%, 78%, 0.46);
+  white-space: nowrap;
+  padding-bottom: 4px;
+}
