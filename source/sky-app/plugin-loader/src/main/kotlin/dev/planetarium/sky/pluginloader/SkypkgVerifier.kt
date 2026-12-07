@@ -159,7 +159,7 @@ object SkypkgVerifier {
             }
         }
 
-        // ── DEX class scan (defined classes only) ───────────────────────
+        // ── DEX class definitions + required API feature references ──────
         var definedCount = 0
         try {
             ZipFile(file).use { zip ->
@@ -170,6 +170,15 @@ object SkypkgVerifier {
                         return Result.Rejected(
                             "dex",
                             "dex 中定义了宿主保留命名空间的类：${forbidden.take(4).joinToString(", ")}",
+                        )
+                    }
+                    if (
+                        DexClassScanner.usesStructuredDiagnosticsApi(bytes) &&
+                        SkypkgRequiredFeature.STRUCTURED_DIAGNOSTICS_V1 !in manifest.requiredFeatures
+                    ) {
+                        return Result.Rejected(
+                            "manifest",
+                            "DEX 引用了 structured-diagnostics-v1，但 manifest 未声明 schema 2 requiredFeatures",
                         )
                     }
                     definedCount += DexClassScanner.definedClasses(bytes).size

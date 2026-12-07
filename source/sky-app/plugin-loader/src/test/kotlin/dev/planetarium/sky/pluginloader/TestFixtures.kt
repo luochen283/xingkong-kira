@@ -5,14 +5,17 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Builds a minimal but structurally valid DEX file (035-era layout) containing exactly the
- * given **defined** class descriptors. Enough for [DexClassScanner] to round-trip; contains
- * no code items.
+ * Builds a minimal DEX file (035-era layout) with given class definitions and optional external
+ * type references. Enough for [DexClassScanner] table tests; it contains no code or method items.
  */
 object TestDex {
 
-    fun build(classDescriptors: List<String>): ByteArray {
-        val strings = classDescriptors.distinct()
+    fun build(
+        classDescriptors: List<String>,
+        referencedTypeDescriptors: List<String> = emptyList(),
+    ): ByteArray {
+        val strings = (classDescriptors + referencedTypeDescriptors).distinct()
+        val descriptorIndexes = strings.withIndex().associate { (index, descriptor) -> descriptor to index }
         val n = strings.size
         val c = classDescriptors.size
         val headerSize = 0x70
@@ -68,7 +71,7 @@ object TestDex {
         }
         for (i in 0 until c) {
             val base = classDefsOff + i * 32
-            w32(base, i)                       // class_idx (== type idx == string idx)
+            w32(base, descriptorIndexes.getValue(classDescriptors[i])) // class_idx
             w32(base + 4, 1)                   // access_flags = public
             w32(base + 8, 0xFFFFFFFF.toInt())  // superclass_idx = NO_INDEX
         }
@@ -116,6 +119,7 @@ object TestSkypkg {
         displayName: String = "测试插件",
         versionName: String = "0.1.0",
         versionCode: Int = 1,
+        schemaVersion: Int = 1,
         apiVersion: Int = 1,
         dataVersion: Int = 1,
         entryClass: String = VALID_ENTRY_CLASS,
@@ -125,11 +129,12 @@ object TestSkypkg {
         permissions: List<String> = emptyList(),
         minSdk: Int = 28,
         dependsOn: List<String> = emptyList(),
+        requiredFeatures: List<String> = emptyList(),
         sha256sums: Map<String, String> = emptyMap(),
         signerSha256: String? = null,
     ): String = buildString {
         append("{")
-        append("\"schemaVersion\":1,")
+        append("\"schemaVersion\":$schemaVersion,")
         append("\"id\":\"$id\",")
         append("\"displayName\":\"$displayName\",")
         append("\"versionName\":\"$versionName\",")
@@ -143,6 +148,9 @@ object TestSkypkg {
         append("\"permissions\":[" + permissions.joinToString(",") { "\"$it\"" } + "],")
         append("\"minSdk\":$minSdk,")
         append("\"dependsOn\":[" + dependsOn.joinToString(",") { "\"$it\"" } + "]")
+        if (requiredFeatures.isNotEmpty()) {
+            append(",\"requiredFeatures\":[" + requiredFeatures.joinToString(",") { "\"$it\"" } + "]")
+        }
         if (sha256sums.isNotEmpty()) {
             append(",\"sha256sums\":{" + sha256sums.entries.joinToString(",") { (k, v) -> "\"$k\":\"$v\"" } + "}")
         }
@@ -155,28 +163,33 @@ object TestSkypkg {
     fun validSkypkgBytes(
         id: String = "faketest",
         versionCode: Int = 1,
+        schemaVersion: Int = 1,
         apiVersion: Int = 1,
         permissions: List<String> = emptyList(),
         dependsOn: List<String> = emptyList(),
+        requiredFeatures: List<String> = emptyList(),
         sha256sums: Map<String, String> = emptyMap(),
         entryClass: String = VALID_ENTRY_CLASS,
         packageName: String = VALID_PACKAGE_NAME,
         dexClassDescriptors: List<String> = listOf(descriptorFor(entryClass)),
+        referencedTypeDescriptors: List<String> = emptyList(),
         background: String = "None",
     ): ByteArray = zipOf(
         listOf(
             "manifest.json" to manifestJson(
                 id = id,
                 versionCode = versionCode,
+                schemaVersion = schemaVersion,
                 apiVersion = apiVersion,
                 permissions = permissions,
                 dependsOn = dependsOn,
+                requiredFeatures = requiredFeatures,
                 sha256sums = sha256sums,
                 entryClass = entryClass,
                 packageName = packageName,
                 background = background,
             ).toByteArray(Charsets.UTF_8),
-            "classes.dex" to TestDex.build(dexClassDescriptors),
+            "classes.dex" to TestDex.build(dexClassDescriptors, referencedTypeDescriptors),
         ),
     )
 

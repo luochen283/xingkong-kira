@@ -8,7 +8,9 @@ package dev.planetarium.sky.pluginapi
  * does not exactly match [ABI]; such packages must be recompiled against a matching host.
  *
  * ABI is bumped only when the plugin-api surface changes in a binary-incompatible way
- * (signature removal, behavioral contract change). Additive changes do not bump it.
+ * (signature removal, behavioral contract change). Additive changes do not bump it. A plugin
+ * that calls an additive API unavailable on older ABI-1 hosts must declare the corresponding
+ * required feature in manifest schema 2; schema-1 hosts reject schema 2 before class loading.
  */
 object PluginApi {
     const val ABI: Int = 1

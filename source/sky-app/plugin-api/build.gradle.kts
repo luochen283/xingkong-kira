@@ -10,4 +10,6 @@ android {
 dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.squareup.okio)
+
+    testImplementation(libs.junit4)
 }

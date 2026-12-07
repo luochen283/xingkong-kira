@@ -14,7 +14,7 @@
 
 | 目录 | 内容 | 来源 | 规模 |
 |---|---|---|---|
-| [`docs/`](docs/) | **最新治理快照（2026-12-07，权威文档）**：`AGENTS.md`、`00_INDEX.md`、`spec/ arch/ adr/ governance/ handoff/ ops/ plugin/` 共 27 个受治理文档 + `audit/` 演进账本 + `scripts/check_docs_governance.py` | 云盘 `kira-docs-governed-20261207/` | 28 文件 / 288 KB |
+| [`docs/`](docs/) | **基准为 2026-12-07 治理快照**：快照含 27 个受治理文档；当前分支另新增 1 份已登记的分阶段执行路线 `docs/sky-app/docs/ops/OBSERVABILITY_AND_HARDENING_ROADMAP.md`。另含 `audit/` 演进账本与文档治理脚本 | 云盘 `kira-docs-governed-20261207/` + 当前 Git 分支增量 | 29 个文件（含 28 个受治理文档） |
 | [`source/sky-app/`](source/sky-app/) | **最新源码工作树**（2026-12-06 16:44 交接包，HEAD `5d9097d` + 未提交改动）：`app kernel plugins plugin-api plugin-loader capabilities build-logic config default-assets gradle scripts` | 交接包 `kira-handoff-20261206.zip` → `sky-app/` | 489 文件 / 6.0 MB |
 | [`source/sky-app-history.bundle`](source/sky-app-history.bundle) | **完整 Git 历史**（2.3 MB / 26 提交）：`main`（12-05 baseline → 12-06 快照）+ `legacy-m0-m2`（11-22 最早起点）+ 8 个版本 tag | 云盘 `sky-app.bundle` ∪ 交接包 `.git` ∪ `planetarium-sky-m0-m1-m2.bundle` | 2.3 MB |
 | [`source/bundles/`](source/bundles/) | 上述合并前的**原始 bundle 存档**：`planetarium-sky-m0-m1-m2.bundle`（357 KB，M0-M2 源头）、`planetarium-sky-v0.4.0-m3.bundle`（445 KB） | 云盘 `星空（已归档）` 各阶段目录 | 788 KB |
@@ -41,7 +41,7 @@
 
 ```bash
 cd docs/sky-app && python3 scripts/check_docs_governance.py
-# ✅ Documentation Governance Check PASSED (27 governed files verified, 0 errors)
+# ✅ Documentation Governance Check PASSED (28 governed files verified, 0 errors)
 ```
 
 校验项：上下文字节预算、frontmatter 必填字段与 `doc_id` 唯一性、`Mixed` 文档必须同时含 `[As-Built]`/`[Approved-Target]`、`docs/00_INDEX.md` 双向 SSOT 覆盖、全库相对链接可解析、`PLAN.md` 中 `D-01..D-06` 完整性。

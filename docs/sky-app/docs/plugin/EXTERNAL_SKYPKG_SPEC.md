@@ -36,6 +36,15 @@ baseline_ref: sky-app@5d9097d+20261207-worktree
 └── signature.bin                 # [Approved-Target] Ed25519 密码学签名（见 §4.3）
 ```
 
+### Manifest 版本与插件 API feature gate `[As-Built]`
+
+- `apiVersion` 表示 `plugin-api` ABI，当前为 `1` 且仍严格匹配；schema 1 包不因本次新增事件类型而失效。
+- manifest `schemaVersion=1` 是既有格式，不允许 `requiredFeatures`；宿主继续接受该格式。
+- manifest `schemaVersion=2` 增加 `requiredFeatures`（最多 16 个、不重复）。宿主只接受实现过的 feature code；当前新增 `structured-diagnostics-v1`，只有声明该能力的宿主才接受。未知 feature、重复项及 schema 1 声明 feature 均拒绝。
+- 调用 `PluginLogger.record(DiagnosticEvent)` 的外部插件包**必须**使用 schema 2 并声明 `requiredFeatures: ["structured-diagnostics-v1"]`。旧宿主仍只支持 schema 1，因此会在验证 manifest 时拒载合规声明的新包，而不是加载后遇到缺失方法。较新的宿主同时兼容 schema 1/API 1 旧包。
+- 当前宿主的 `SkypkgVerifier` 还扫描 DEX `type_ids`：引用任何结构化诊断 API 类型却未声明 feature 的包会被拒载，避免新宿主误接收漏标包。旧宿主不具备此检测，所以发布者仍须正确填写 feature；当前 checkout 没有 `.skypkg` 发布器自动生成 schema 2 manifest。
+- `structured-diagnostics-v1` 锁定本批公开符号/枚举集合；未来新增外部插件可能需要的符号时，必须增加独立版本化 feature gate，不能把新必需符号悄悄塞进 v1。
+
 ### 静态红线阈值（违反任一项立即 `Rejected`）
 - 整包体积 `≤ 64 MB`（`MAX_PACKAGE_BYTES`），总解压大小 `≤ 128 MB`，单条目压缩比 `≤ 100×`。
 - 严禁路径穿越（`..`、绝对路径、反斜杠）、重复 ZIP 条目。
@@ -53,11 +62,9 @@ baseline_ref: sky-app@5d9097d+20261207-worktree
 2. **SAF 投递文件夹（Drop Folder）**：通过 `importFromDropFolder` 记住持久化目录读权限，支持两趟依赖不动点解析（`dependsOn`），后续冷启动自动合并新包。
 3. **开发期 Staging 目录**：推送至应用外部专属目录 `Android/data/dev.planetarium.sky/files/plugin-staging/`，冷启动自动校验并迁入内部仓。
 
-### PowerShell 一键打包验证脚本 `[As-Built: 2026-12-07 P1]`
-工作树 `scripts/build-skypkg.ps1` 已实测产出合规包（如 `vocab-0.8.0-release.skypkg`，`730,175 B`）：
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-skypkg.ps1 -Variant release
-```
+### 打包工具链现状（文档历史声明未能在当前 checkout 复现）`[Needs-Revalidation]`
+
+2026-12-07 归档文档曾记录 `scripts/build-skypkg.ps1` 可生成合规包，但当前工作树与 `git ls-files` 均未发现该脚本，也无 `.skypkg` 构建任务，因此该条不能作为当前可复现验收依据。新增 `structured-diagnostics-v1` 所需 schema 2 / feature 声明目前只能作为发布约束记录；外部包发布前必须由维护者验证 manifest 字段。后续如恢复打包器，应加入自动校验“事件 API 引用 ⇒ schema 2 + requiredFeatures”，防止漏声明。
 
 ---
 

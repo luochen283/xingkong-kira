@@ -7,9 +7,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * Raw wire format of `manifest.json` inside a `.skypkg` package (v1).
- * Unknown top-level fields are ignored (forward compatibility); every field that
- * is present is strictly validated by [SkypkgManifestParser.parse].
+ * Raw wire format of `manifest.json` inside a `.skypkg` package.
+ * Schema 1 is the legacy format; schema 2 adds explicit required-feature negotiation.
+ * Unknown top-level fields are ignored, but known fields are strictly validated by [SkypkgManifestParser.parse].
  */
 @Serializable
 internal data class SkypkgManifestJson(
@@ -28,9 +28,14 @@ internal data class SkypkgManifestJson(
     val minSdk: Int = -1,
     val minDataVersion: Int? = null,
     val dependsOn: List<String> = emptyList(),
+    val requiredFeatures: List<String> = emptyList(),
     val sha256sums: Map<String, String> = emptyMap(),
     val signerSha256: String? = null,
 )
+
+enum class SkypkgRequiredFeature(val wireCode: String) {
+    STRUCTURED_DIAGNOSTICS_V1("structured-diagnostics-v1"),
+}
 
 /**
  * Validated, ready-to-consume external package manifest.
@@ -54,12 +59,17 @@ data class SkypkgManifest(
     val sha256sums: Map<String, String>,
     val signerSha256: String?,
     val coercionNotes: List<String>,
+    val requiredFeatures: Set<SkypkgRequiredFeature> = emptySet(),
 )
 
 object SkypkgManifestParser {
 
-    const val SCHEMA_VERSION: Int = 1
+    const val LEGACY_SCHEMA_VERSION: Int = 1
+    const val SCHEMA_VERSION: Int = 2
+    const val MAX_REQUIRED_FEATURES: Int = 16
     const val MAX_MANIFEST_BYTES: Long = 16L * 1024
+
+    private val supportedFeatures = SkypkgRequiredFeature.entries.associateBy { it.wireCode }
     const val MAX_ID_LENGTH: Int = 32
     const val MAX_DISPLAY_NAME_LENGTH: Int = 32
     const val MAX_VERSION_NAME_LENGTH: Int = 64
@@ -100,9 +110,21 @@ object SkypkgManifestParser {
             return ManifestResult.Rejected("manifest.json 无法解析：${t.message.orEmpty().take(160)}")
         }
 
-        if (raw.schemaVersion != SCHEMA_VERSION) {
-            return ManifestResult.Rejected("schemaVersion=${raw.schemaVersion}，仅支持 $SCHEMA_VERSION")
+        if (raw.schemaVersion !in LEGACY_SCHEMA_VERSION..SCHEMA_VERSION) {
+            return ManifestResult.Rejected(
+                "schemaVersion=${raw.schemaVersion}，仅支持 $LEGACY_SCHEMA_VERSION..$SCHEMA_VERSION",
+            )
         }
+        if (raw.requiredFeatures.size > MAX_REQUIRED_FEATURES || raw.requiredFeatures.distinct().size != raw.requiredFeatures.size) {
+            return ManifestResult.Rejected("requiredFeatures 数量超限或包含重复项")
+        }
+        if (raw.schemaVersion == LEGACY_SCHEMA_VERSION && raw.requiredFeatures.isNotEmpty()) {
+            return ManifestResult.Rejected("schemaVersion=1 不允许声明 requiredFeatures")
+        }
+        val requiredFeatures = raw.requiredFeatures.map { featureCode ->
+            supportedFeatures[featureCode]
+                ?: return ManifestResult.Rejected("requiredFeatures 包含宿主不支持的能力")
+        }.toSet()
         val id = raw.id.trim()
         if (!ID_REGEX.matches(id)) {
             return ManifestResult.Rejected("无效的 id「${raw.id.take(40)}」：需匹配 ${ID_REGEX.pattern}")
@@ -216,6 +238,7 @@ object SkypkgManifestParser {
                 sha256sums = sums,
                 signerSha256 = signer,
                 coercionNotes = coercionNotes,
+                requiredFeatures = requiredFeatures,
             ),
         )
     }
